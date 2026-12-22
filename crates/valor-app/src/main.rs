@@ -1,114 +1,32 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use eframe::egui;
-use tracing::{info, Level};
-use tracing_subscriber::FmtSubscriber;
-#[cfg(windows)]
-mod frameless;
-use valor_app::{ipc, shell_app::ValorShellApp};
-
+use valor_app::{ipc,shell_app::ValorShellApp};
 fn main() -> eframe::Result<()> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-
-    if args == ["--valor-playback-cache-cleanup"] {
-        valor_player::disk_cache::cleanup_worker();
-        return Ok(());
-    }
-
-    valor_player::disk_cache::recover_on_startup();
-    let mut win_w = 1280.0;
-    let mut win_h = 720.0;
-    let mut custom_scale: Option<f32> = None;
-
-    let mut i = 0;
-    while i < args.len() {
-        if args[i] == "--width" && i + 1 < args.len() {
-            if let Ok(w) = args[i + 1].parse::<f32>() {
-                win_w = w;
-            }
-            i += 1;
-        } else if args[i] == "--height" && i + 1 < args.len() {
-            if let Ok(h) = args[i + 1].parse::<f32>() {
-                win_h = h;
-            }
-            i += 1;
-        } else if args[i] == "--scale" && i + 1 < args.len() {
-            if let Ok(s) = args[i + 1].parse::<f32>() {
-                custom_scale = Some(s);
-            }
-            i += 1;
-        }
-        i += 1;
-    }
-
-    let launch_paths = ipc::extract_launch_paths(&args);
-
-    // Single-instance guard FIRST, before any heavy startup: if a Valor
-    // is already running, forward this launch (files, or a bare
-    // "activate" when there are none) and exit — never spawn a second
-    // window/process. `--bench` is exempt so benchmarks stay isolated.
-    let _single_instance_guard = match ipc::SingleInstanceGuard::try_acquire() {
-        Ok(Some(guard)) => Some(guard),
-        Ok(None) => {
-            let _ = ipc::try_forward_to_existing_instance(&args);
-            return Ok(());
-        }
-        Err(err) => {
-            eprintln!("Single-instance mutex unavailable ({err}); continuing without it.");
-            None
-        }
-    };
-
-    if let Ok(true) = ipc::try_forward_to_existing_instance(&args) {
-        println!("Forwarded arguments to existing Valor instance and exiting.");
-        std::process::exit(0);
-    }
-
-    if let Err(err) = ipc::register_windows_file_associations(false) {
-        eprintln!("Failed to register Windows file associations: {err}");
-    }
-
-    let ipc_rx = ipc::start_single_instance_ipc_server();
-
-    let subscriber = FmtSubscriber::builder()
-        .with_max_level(Level::INFO)
-        .finish();
-    let _ = tracing::subscriber::set_global_default(subscriber);
-
-    info!("Starting Valor desktop library");
-
-    let app_icon = eframe::icon_data::from_png_bytes(include_bytes!("../../../assets/valor.png"))
+ let _guard=match ipc::SingleInstanceGuard::try_acquire(){
+  Ok(Some(g))=>Some(g), Ok(None)=>return Ok(()),Err(_)=>None,
+ };
+ let win_w=1280.;
+ let win_h=800.;
+ let app_icon = eframe::icon_data::from_png_bytes(include_bytes!("../../../assets/cinema.png"))
         .unwrap_or_default();
 
     let native_options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("Valor")
+            .with_title("Personal Cinema")
             .with_drag_and_drop(true)
             .with_icon(std::sync::Arc::new(app_icon))
             .with_inner_size([win_w, win_h])
-            .with_min_inner_size([960.0, 600.0])
-            // Keep the native macOS window mask and resize handles around custom chrome.
-            .with_decorations(cfg!(target_os = "macos"))
-            .with_fullsize_content_view(true)
-            .with_title_shown(false)
-            .with_titlebar_buttons_shown(false)
-            .with_titlebar_shown(false)
+            .with_min_inner_size([680.0, 475.0])
             .with_transparent(false),
         renderer: eframe::Renderer::Glow,
         ..Default::default()
     };
 
     eframe::run_native(
-        "Valor",
+        "Personal Cinema",
         native_options,
         Box::new(move |cc| {
-            #[cfg(windows)]
-            frameless::install(cc);
-
-            if let Some(scale) = custom_scale {
-                cc.egui_ctx.set_pixels_per_point(scale);
-            }
-
             let mut fonts = egui::FontDefinitions::default();
             fonts.font_data.insert(
                 "Inter".to_owned(),
@@ -121,16 +39,7 @@ fn main() -> eframe::Result<()> {
                 .entry(egui::FontFamily::Proportional)
                 .or_default()
                 .insert(0, "Inter".to_owned());
-            cc.egui_ctx.set_fonts(fonts);
-
-            let mut app = ValorShellApp::new_with_launch(launch_paths, cc.egui_ctx.clone());
-            app.attach_ipc_receiver(ipc_rx, cc.egui_ctx.clone());
-            // Keep the single-instance mutex alive for the process
-            // lifetime. It is deliberately leaked here (never dropped)
-            // so the guard cannot be released while the primary runs.
-            let _ = _single_instance_guard;
-            std::mem::forget(_single_instance_guard);
-            Ok(Box::new(app))
-        }),
-    )
+cc.egui_ctx.set_fonts(fonts);
+ Ok(Box::new(ValorShellApp::new(cc)?))
+ }))
 }

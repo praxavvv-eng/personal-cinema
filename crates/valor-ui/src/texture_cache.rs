@@ -7,50 +7,11 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-const MAX_GPU_TEXTURES: usize = 512;
+const MAX_GPU_TEXTURES: usize = 256;
 const MAX_GPU_BYTES: usize = MAX_GPU_TEXTURES * 320 * 180 * 4;
 const WORKER_THREADS: usize = 3;
 const REJECT_COOLDOWN: Duration = Duration::from_secs(4);
 const UPLOAD_BUDGET: Duration = Duration::from_millis(3);
-
-#[derive(Clone, Copy)]
-pub(crate) struct AmbientPalette {
-    pub mean: [u8; 3],
-    pub title: crate::title_art::Analysis,
-    pub corners: [[f32; 3]; 4],
-}
-
-impl AmbientPalette {
-    fn sample(img: &ColorImage) -> Self {
-        // A fixed grid keeps sampling independent of artwork size and row stride.
-        let mut mean = [0u32; 3];
-        let mut sums = [[0.; 3]; 4];
-        let mut weights = [0.; 4];
-        for y in 0..16 {
-            for x in 0..16 {
-                let pixel = img[((2*x+1)*img.width()/32, (2*y+1)*img.height()/32)];
-                let [r, g, b, _] = pixel.to_array();
-                let chroma = (r.max(g).max(b) - r.min(g).min(b)) as f32;
-                let weight = 1. + chroma / 24.;
-                let region = (y / 8) * 2 + x / 8;
-                weights[region] += weight;
-                for (i, value) in [r,g,b].into_iter().enumerate() {
-                    mean[i] += value as u32;
-                    sums[region][i] += value as f32 * weight;
-                }
-            }
-        }
-        let corners = std::array::from_fn(|i| {
-            let rgb = sums[i].map(|sum| sum / weights[i]);
-            let peak = rgb.into_iter().fold(0_f32, f32::max);
-            let gray = (rgb[0] + rgb[1] + rgb[2]) / 3.;
-            // Lift dark artwork while keeping pale posters behind white text.
-            let gain = (150. / peak.max(1.)).clamp(0.5, 4.);
-            rgb.map(|c| ((c + (c - gray) * 0.65) * gain).clamp(0., 185.))
-        });
-        Self { title: crate::title_art::Analysis::sample(img), mean: mean.map(|v| (v / 256) as u8), corners }
-    }
-}
 
 struct DecodedImage {
     fingerprint: String,
@@ -173,13 +134,11 @@ impl LruTextureCache {
             match decoded.image {
                 Some(img) => {
                     self.rejected_at.remove(&decoded.fingerprint);
-                    let rgb = AmbientPalette::sample(&img);
                     let handle = ctx.load_texture(
                         format!("thumb_{}", decoded.fingerprint),
                         img,
                         TextureOptions::LINEAR,
                     );
-                    ctx.data_mut(|d| d.insert_temp(egui::Id::new(("ambient", handle.id())), rgb));
                     self.insert_texture(ctx, decoded.fingerprint, handle);
                     pumped = true;
                 }
@@ -220,7 +179,6 @@ impl LruTextureCache {
         if let Some(old) = self.gpu_textures.remove(&fingerprint) {
             self.gpu_bytes -= old.byte_size();
             self.access_order.retain(|key| key != &fingerprint);
-            ctx.data_mut(|d| d.remove::<AmbientPalette>(egui::Id::new(("ambient", old.id()))));
         }
         let bytes = handle.byte_size();
         // Keep one oversized artwork drawable without repeatedly decoding it.
@@ -232,7 +190,6 @@ impl LruTextureCache {
             };
             if let Some(old) = self.gpu_textures.remove(&key) {
                 self.gpu_bytes -= old.byte_size();
-                ctx.data_mut(|d| d.remove::<AmbientPalette>(egui::Id::new(("ambient", old.id()))));
             }
         }
         self.gpu_bytes += bytes;
@@ -372,110 +329,3 @@ impl Default for LruTextureCache {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn poster_ambience_preserves_dark_regional_colors() {
-        let mut poster = egui::ColorImage::filled([2, 2], egui::Color32::BLACK);
-        poster[(0, 0)] = egui::Color32::from_rgb(45, 12, 12);
-        poster[(1, 0)] = egui::Color32::from_rgb(10, 20, 52);
-        poster[(0, 1)] = egui::Color32::WHITE;
-        let [left, right, pale, black] = super::AmbientPalette::sample(&poster).corners;
-        assert!(left[0] > 120. && left[2] < 30.);
-        assert!(right[2] > 120. && right[0] < 30.);
-        assert_eq!(pale, [150.; 3]);
-        assert_eq!(black, [0.; 3]);
-    }
-
-    use super::*;
-
-    #[test]
-    fn dropping_cache_releases_decoder_pool() {
-        let mut cache = LruTextureCache::new();
-        cache.start_workers(&Context::default());
-        let loader = Arc::downgrade(&cache.loader);
-        drop(cache);
-        let deadline = Instant::now() + Duration::from_secs(2);
-        while loader.strong_count() > 0 && Instant::now() < deadline {
-            thread::sleep(Duration::from_millis(5));
-        }
-        assert_eq!(
-            loader.strong_count(),
-            0,
-            "decoder workers retained the loader"
-        );
-    }
-    #[test]
-    fn texture_budget_uses_actual_dimensions() {
-        let mut cache = LruTextureCache::new();
-        cache.byte_budget = 64;
-        let ctx = Context::default();
-        for key in ["first", "second"] {
-            let image = ColorImage::filled([4, 4], egui::Color32::WHITE);
-            let handle = ctx.load_texture(key, image, TextureOptions::LINEAR);
-            cache.insert_texture(&ctx, key.to_owned(), handle);
-        }
-        assert_eq!(cache.gpu_bytes, 64);
-        assert_eq!(cache.loaded_gpu_count(), 1);
-        assert!(cache.gpu_textures.contains_key("second"));
-    }
-
-    #[test]
-    fn test_lru_texture_cache_cap() {
-        let mut cache = LruTextureCache::new();
-        cache.max_textures = 3;
-
-        let dummy_img = ColorImage::example();
-        let ctx = Context::default();
-
-        for i in 0..5 {
-            let handle = ctx.load_texture(
-                format!("t{}", i),
-                dummy_img.clone(),
-                TextureOptions::NEAREST,
-            );
-            cache.insert_texture(&ctx, format!("fp_{}", i), handle);
-        }
-
-        assert_eq!(
-            cache.loaded_gpu_count(),
-            3,
-            "Must not exceed max_textures cap"
-        );
-        assert!(!cache.gpu_textures.contains_key("fp_0"));
-        assert!(!cache.gpu_textures.contains_key("fp_1"));
-        assert!(cache.gpu_textures.contains_key("fp_2"));
-        assert!(cache.gpu_textures.contains_key("fp_3"));
-        assert!(cache.gpu_textures.contains_key("fp_4"));
-    }
-}
-
-// Reject nearly uniform opening frames only for History thumbnails. Artwork and
-// thumbnails used by other pages retain their existing loading behavior.
-fn is_blank_history_frame(image: &egui::ColorImage) -> bool {
-    let mut min = [255u8; 3];
-    let mut max = [0u8; 3];
-    for pixel in image
-        .pixels
-        .iter()
-        .step_by((image.pixels.len() / 512).max(1))
-    {
-        for (i, value) in [pixel.r(), pixel.g(), pixel.b()].into_iter().enumerate() {
-            min[i] = min[i].min(value);
-            max[i] = max[i].max(value);
-        }
-    }
-    (0..3).all(|i| max[i].saturating_sub(min[i]) < 12)
-}
-
-#[cfg(test)]
-mod history_thumbnail_tests {
-    use super::*;
-    #[test]
-    fn blank_history_frames_are_rejected_but_real_images_are_kept() {
-        let mut image = egui::ColorImage::filled([16, 16], egui::Color32::WHITE);
-        assert!(is_blank_history_frame(&image));
-        image.pixels[128] = egui::Color32::BLACK;
-        assert!(!is_blank_history_frame(&image));
-    }
-}

@@ -4,15 +4,15 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[[bin]]
+name = "PersonalCinema"
+path = "src/main.rs"
+
 [dependencies]
-libmpv2 = "=7.0.1"
-lofty = "0.22"
-arboard = { version = "3.7", default-features = false }
 valor-core = { path = "../valor-core" }
 valor-ui = { path = "../valor-ui" }
 valor-player = { path = "../valor-player" }
 valor-library = { path = "../valor-library" }
-valor-cast = { path = "../valor-cast" }
 eframe = { version = "0.37", default-features = false, features = ["glow", "default_fonts", "clipboard"] }
 egui = "0.37"
 egui_glow = "0.37"
@@ -21,45 +21,15 @@ serde_json = "1.0"
 chrono = { version = "0.4", features = ["serde"] }
 directories = "5.0"
 tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 parking_lot = "0.12"
 rfd = "0.15"
-trash = "5"
-ring = "0.17"
-base64 = "0.22"
-flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
-hex = "0.4"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
-tray-icon = "0.19"
-tempfile = "3.14"
-nom-exif = "3.8"
-
+ureq = {version="3.1",default-features=false,features=["rustls-no-provider","rustls-webpki-roots"]}
+rustls = {version="0.23",default-features=false,features=["ring","std"]}
+url = "2"
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock"] }
-raw-window-handle = "0.6"
-windows = { version = "0.58", features = [
-    "Win32_Foundation",
-    "Win32_Graphics_Dwm",
-    "Win32_Graphics_Gdi",
-    "Win32_Graphics_OpenGL",
-    "Win32_Security",
-    "Win32_Security_Authorization",
-    "Win32_Storage_FileSystem",
-    "Win32_System_Com",
-    "Win32_System_DataExchange",
-    "Win32_System_IO",
-    "Win32_System_LibraryLoader",
-    "Win32_System_Memory",
-    "Win32_System_Pipes",
-    "Win32_System_Power",
-    "Win32_System_Registry",
-    "Win32_System_Threading",
-    "Win32_UI_Shell",
-    "Win32_UI_WindowsAndMessaging"
-] }
-
-[target.'cfg(unix)'.dependencies]
-libc = "0.2"
-
+windows = { version="0.58", features=["Win32_Foundation","Win32_System_Threading","Win32_Security","Win32_Security_Credentials"] }
 [build-dependencies]
-cc = "1"
+cc="1"
+[dev-dependencies]
+tempfile="3.14"

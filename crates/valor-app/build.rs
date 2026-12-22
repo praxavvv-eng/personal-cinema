@@ -1,5 +1,5 @@
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 fn main() {
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
@@ -27,7 +27,7 @@ fn main() {
     }
 
     let manifest_dir = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap_or_default());
-    let ico_path = manifest_dir.join("..").join("..").join("assets").join("valor.ico");
+    let ico_path = manifest_dir.join("..").join("..").join("assets").join("cinema.ico");
     println!("cargo:rerun-if-changed={}", ico_path.display());
     if !ico_path.is_file() {
         println!("cargo:warning=Icon file not found at {}", ico_path.display());
@@ -56,12 +56,12 @@ BEGIN\n\
     BEGIN\n\
         BLOCK \"040904B0\"\n\
         BEGIN\n\
-            VALUE \"CompanyName\", \"Valor\"\n\
-            VALUE \"FileDescription\", \"Valor Media Player\"\n\
+            VALUE \"CompanyName\", \"Personal Cinema\"\n\
+            VALUE \"FileDescription\", \"Personal Cinema\"\n\
             VALUE \"FileVersion\", \"{version}\"\n\
-            VALUE \"InternalName\", \"Valor\"\n\
-            VALUE \"OriginalFilename\", \"Valor.exe\"\n\
-            VALUE \"ProductName\", \"Valor\"\n\
+            VALUE \"InternalName\", \"Personal Cinema\"\n\
+            VALUE \"OriginalFilename\", \"PersonalCinema.exe\"\n\
+            VALUE \"ProductName\", \"Personal Cinema\"\n\
             VALUE \"ProductVersion\", \"{version}\"\n\
         END\n\
     END\n\

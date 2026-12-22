@@ -1,0 +1,30 @@
+name: Windows
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+jobs:
+  validate:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: cinema
+          cache-on-failure: true
+      - run: |
+          ./download-mpv.ps1
+          "$PWD/libmpv" >> $env:GITHUB_PATH
+          cargo metadata --format-version 1 > $null
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lockfile
+          path: Cargo.lock
+      - run: cargo test --release --locked --lib -p valor-library -p valor-player -p valor-ui -p valor-core --no-fail-fast

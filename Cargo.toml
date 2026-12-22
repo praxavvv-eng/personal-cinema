@@ -2,17 +2,14 @@
 members = [
     "crates/valor-core",
     "crates/valor-library",
-    "crates/valor-skins",
     "crates/valor-ui",
-    "crates/valor-walkthrough",
     "crates/valor-app",
     "crates/valor-player",
-    "crates/valor-cast",
 ]
 resolver = "2"
 
 [workspace.package]
-version = "1.1.0"
+version = "1.0.0"
 edition = "2021"
 license = "MIT"
 
@@ -22,8 +19,8 @@ license = "MIT"
 # (Metal/OpenGL/CoreFoundation) — NOT here (`rustflags` under [target] in
 # Cargo.toml would be invalid; that key belongs in .cargo/config.toml).
 [profile.release]
-opt-level = 3
-lto = "thin"
-codegen-units = 1
+opt-level = 2
+lto = false
+codegen-units = 16
 panic = "abort"
 strip = true

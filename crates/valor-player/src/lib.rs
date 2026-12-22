@@ -2,19 +2,9 @@
 pub const MAX_VOLUME: f64 = 200.0;
 
 pub mod audio_graph;
-mod auto_quality;
-mod remote;
-pub mod disk_cache;
-pub mod preview;
 pub mod queue;
 pub mod service;
-pub use preview::{HeroPreviewService, PreviewBridge};
-pub use service::{
-    clean_remote_media_title, clean_title_from_filename, display_name_from_url,
-    is_generic_or_opaque_remote_title, parse_content_disposition, resolve_snapshot_title,
-    PlayerService,
-};
-
+pub use service::PlayerService;
 use serde::{Deserialize, Serialize};
 use std::{path::PathBuf, sync::Arc};
 
@@ -433,4 +423,3 @@ pub enum PlayerEvent {
 }
 
 pub type SharedSnapshot = Arc<parking_lot::RwLock<PlayerSnapshot>>;
-pub mod remote_zip;
