@@ -10,3 +10,7 @@
 - Connected unified egui navigation, settings, artwork, matching, series pages, progress, track controls and the original GL video surface. The first component build flagged an obsolete history-thumbnail filter. Removed that filter.
 - Added real libmpv null-output integration checks for offline multitrack seek, resume and automatic advancement. Added egui resize and scaling coverage and a persistent three-episode folder test. Project-local Rust 1.100.1 runs formatting and resolves Cargo.lock. Windows Actions performs MSVC compilation, tests, Clippy and packaging.
 - Windows x64 build, headless UI, metadata, watcher, real multitrack test and Clippy passed in run 50981211547. The move test left an incomplete marker in place. It now tests both the deferred and stable states. CI on main is the source of final packaging results.
+
+## Windows release checkpoint
+
+Commit 44f0810 built successfully in [run 50982307984](https://github.com/praxavvv-eng/personal-cinema/actions/runs/50982307984). All 30 unit tests and the separate libmpv integration test passed. NSIS failed to resolve the relative executable path. Packaging now passes a fully qualified Windows root to NSIS, validates the staged files, and checks silent install, upgrade and uninstall on a disposable hosted runner. Verify the newest run, download and verify the artifact, and attach the release to the private repository.

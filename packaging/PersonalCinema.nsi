@@ -1,10 +1,10 @@
 Unicode true
 Name "Personal Cinema"
-OutFile "../dist/PersonalCinema-Setup.exe"
+OutFile "${ROOT}\dist\PersonalCinema-Setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\Personal Cinema"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
-Icon "../assets/cinema.ico"
+Icon "${ROOT}\assets\cinema.ico"
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
 Var Action
@@ -12,7 +12,7 @@ Var Description
 Var ProgressTitle
 Var FinishTitle
 
-!define MUI_ICON "../assets/cinema.ico"
+!define MUI_ICON "${ROOT}\assets\cinema.ico"
 !define MUI_WELCOMEPAGE_TITLE "$Action Personal Cinema"
 !define MUI_WELCOMEPAGE_TEXT "$Description"
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW ShowAction
@@ -41,7 +41,7 @@ update:
   StrCpy $Action "Update"
   StrCpy $ProgressTitle "Updating Personal Cinema"
   StrCpy $FinishTitle "Personal Cinema updated"
-  StrCpy $Description "Setup found Personal Cinema in this folder.$\r$\n$INSTDIR$\r$\n$\r$\nQuit Personal Cinema, before updating. Your library, watch history and settings will stay in place."
+  StrCpy $Description "Setup found Personal Cinema in this folder.$\r$\n$INSTDIR$\r$\n$\r$\nQuit Personal Cinema before updating. Your library, watch history and settings will stay in place."
 FunctionEnd
 
 Function ShowAction
@@ -73,11 +73,11 @@ Section "Personal Cinema"
   Call CheckFile
 
   SetOutPath "$INSTDIR"
-  File "../dist/windows/PersonalCinema.exe"
-  File "../dist/windows/libmpv-2.dll"
-  File "../dist/windows/README.md"
-  File "../dist/windows/LICENSE"
-  File "../dist/windows/ThirdParty.txt"
+  File "${ROOT}\dist\windows\PersonalCinema.exe"
+  File "${ROOT}\dist\windows\libmpv-2.dll"
+  File "${ROOT}\dist\windows\README.md"
+  File "${ROOT}\dist\windows\LICENSE"
+  File "${ROOT}\dist\windows\ThirdParty.txt"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   CreateShortcut "$DESKTOP\Personal Cinema.lnk" "$INSTDIR\PersonalCinema.exe"
   CreateShortcut "$SMPROGRAMS\Personal Cinema.lnk" "$INSTDIR\PersonalCinema.exe"

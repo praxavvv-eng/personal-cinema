@@ -1,7 +1,8 @@
 # Adapted from Valor's build-windows.sh and Valor.nsi.
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot -Parent)
-$stage = 'dist/windows'
+$root=(Get-Location).ProviderPath
+$stage=Join-Path $root 'dist\windows'
 New-Item -ItemType Directory $stage -Force | Out-Null
 Copy-Item -LiteralPath 'target/release/PersonalCinema.exe','libmpv/libmpv-2.dll','README.md','LICENSE' -Destination $stage -Force
 $notices = "$stage/ThirdParty.txt"
@@ -25,7 +26,13 @@ foreach ($pkg in $meta.packages | Sort-Object name,version) {
 Compress-Archive -Path "$stage/*" -DestinationPath dist/PersonalCinema-Portable-x64.zip -Force
 $compiler = Join-Path ${env:ProgramFiles(x86)} 'NSIS/makensis.exe'
 if (!(Test-Path $compiler)) {$compiler = (Get-Command makensis.exe).Source}
-& $compiler /V2 packaging/PersonalCinema.nsi
+$files = @('PersonalCinema.exe','libmpv-2.dll','README.md','LICENSE','ThirdParty.txt')
+foreach ($file in $files) {
+    $payload = Get-Item -LiteralPath (Join-Path $stage $file)
+    if (!$payload.Length) {throw "Empty payload $file"}
+    Write-Output "Staged $file ($($payload.Length) bytes)"
+}
+& $compiler /V3 "/DROOT=$root" (Join-Path $root 'packaging\PersonalCinema.nsi')
 if ($LASTEXITCODE -ne 0) {throw 'NSIS failed'}
 & 7z x -y -otarget/installer-check dist/PersonalCinema-Setup.exe | Out-Null
 if ($LASTEXITCODE -ne 0) {throw 'Installer extraction failed'}
@@ -33,3 +40,21 @@ foreach ($file in Get-ChildItem -LiteralPath $stage -File) {
     if ((Get-FileHash $file.FullName).Hash -ne (Get-FileHash "target/installer-check/$($file.Name)").Hash) {throw "Payload mismatch for $($file.Name)"}
 }
 Get-ChildItem dist/*.exe,dist/*.zip | ForEach-Object { "$((Get-FileHash $_.FullName).Hash)  $($_.Name)" } | Set-Content dist/SHA256SUMS.txt
+
+# Exercise the per-user setup only on a disposable GitHub-hosted runner.
+if ($env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_ENVIRONMENT -eq 'github-hosted') {
+    $installed = Join-Path $env:LOCALAPPDATA 'Programs\Personal Cinema'
+    if (Test-Path $installed) {throw 'Expected a clean hosted runner'}
+    foreach ($pass in 'install','upgrade') {
+        $proc=Start-Process -FilePath "$root\dist\PersonalCinema-Setup.exe" -ArgumentList '/S' -Wait -PassThru -WindowStyle Hidden
+        if ($proc.ExitCode) {throw "NSIS $pass failed"}
+        foreach ($file in $files) {
+            if ((Get-FileHash (Join-Path $stage $file)).Hash -ne (Get-FileHash (Join-Path $installed $file)).Hash) {throw "$pass hash mismatch for $file"}
+        }
+        Write-Output "Verified $pass and $($files.Count) installed files."
+    }
+    $uninstall=Join-Path $installed 'Uninstall.exe'
+    $proc=Start-Process -FilePath $uninstall -ArgumentList '/S' -WindowStyle Hidden -Wait -PassThru
+    if ($proc.ExitCode -or (Test-Path (Join-Path $installed 'PersonalCinema.exe'))) {throw 'NSIS uninstall failed'}
+    Write-Output 'Verified removal from the hosted test runner.'
+}

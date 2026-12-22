@@ -32,8 +32,10 @@ jobs:
         run: cargo clippy --release --locked --workspace --all-targets --no-deps
       - run: |
           if (!(Test-Path "${env:ProgramFiles(x86)}/NSIS/makensis.exe")) { choco install nsis -y --no-progress }
+          $env:RUNNER_ENVIRONMENT = "${{ runner.environment }}"
           ./packaging/build-windows.ps1
       - uses: actions/upload-artifact@v4
+        if: "!cancelled() && steps.build.outcome == 'success' && hashFiles('dist/*.zip') != ''"
         with:
           name: Personal-Cinema-x64
           compression-level: 0
