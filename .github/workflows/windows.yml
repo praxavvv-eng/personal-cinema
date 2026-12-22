@@ -23,8 +23,8 @@ jobs:
           ./download-mpv.ps1
           "$PWD/libmpv" >> $env:GITHUB_PATH
       - run: cargo fmt --all -- --check
-      - run: cargo test --release --locked --workspace --lib --no-fail-fast --keep-going
-      - run: cargo build --release --locked -p valor-app
+      - run: cargo build --release --locked --workspace --keep-going
+      - run: cargo test --release --locked --workspace --lib --no-fail-fast
       - run: cargo clippy --release --locked --workspace --all-targets --no-deps
       - run: |
           if (!(Test-Path "${env:ProgramFiles(x86)}/NSIS/makensis.exe")) { choco install nsis -y --no-progress }
