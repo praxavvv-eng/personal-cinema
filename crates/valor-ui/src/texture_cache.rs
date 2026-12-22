@@ -301,7 +301,19 @@ fn decode_disk_thumbnail(path: &std::path::Path) -> Option<ColorImage> {
         .ok()?
         .decode()
         .ok()?;
-    let rgba = img.into_rgba8();
+    // Size according to the requested TMDB variant, including old cache entries.
+    let edge = match path.file_name()?.to_str()?.split('_').next()? {
+        "w1280" => 1280,
+        "w780" => 780,
+        "w342" => 540,
+        "w300" => 320,
+        _ => 600,
+    };
+    let rgba = if img.width().max(img.height()) > edge {
+        img.thumbnail(edge, edge).into_rgba8()
+    } else {
+        img.into_rgba8()
+    };
     let (w, h) = rgba.dimensions();
     Some(ColorImage::from_rgba_unmultiplied(
         [w as usize, h as usize],

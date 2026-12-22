@@ -137,7 +137,7 @@ impl ValorShellApp {
             }
         }
     }
-    fn rebuild(&mut self) {
+    pub(super) fn rebuild(&mut self) {
         if !self.shelves.dirty {
             return;
         }

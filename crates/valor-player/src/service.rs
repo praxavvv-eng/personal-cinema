@@ -105,14 +105,12 @@ struct PlayerCore {
     /// tail restarts at it once the gate opens.
     last_snapshot: Instant,
     last_tracks: Instant,
-    last_meter_miss: Option<Instant>,
     last_picture: (i32, i32, i32, i32, i32, i32, bool, i32),
     dovi_filter_applied: bool,
     preferred_audio_lang: String,
     preferred_sub_lang: String,
     subtitles_enabled: bool,
     preferred_audio_device: String,
-    last_audio_devices: Instant,
     auto_sub_resolved_path: Option<PathBuf>,
     /// Explicit user track picks for the current item, remembered across
     /// same-item restarts (quality switch, Auto-quality re-open, seek
@@ -252,7 +250,9 @@ impl PlayerService {
             let _ = init.set_option("cache", "yes");
             let _ = init.set_option("cache-secs", 30.0_f64);
             let _ = init.set_option("cache-pause", "yes");
-            let _ = init.set_option("cache-pause-initial", "yes");
+            // All opens are local. Keep the bounded seek cache and rebuffer
+            // on underrun, but do not gate the first frame on cache fill.
+            let _ = init.set_option("cache-pause-initial", "no");
             let _ = init.set_option("cache-pause-wait", 0.1_f64);
             let _ = init.set_option("cache-on-disk", "no");
             let _ = init.set_option("demuxer-readahead-secs", 20.0_f64);
@@ -275,21 +275,6 @@ impl PlayerService {
                 None
             }
         };
-        let mut initial_devices = Vec::new();
-        let mut initial_device = "auto".to_string();
-        if let Some(ref m) = mpv {
-            initial_devices = read_audio_devices(m);
-            if let Ok(cur) = m.get_property::<String>("audio-device") {
-                if !cur.trim().is_empty() {
-                    initial_device = cur;
-                }
-            }
-        }
-        {
-            let mut snap = snapshot.write();
-            snap.audio_devices = initial_devices;
-            snap.audio_device = initial_device;
-        }
         let seek_guard = Arc::new(Mutex::new(None));
         let core = PlayerCore {
             mpv,
@@ -306,14 +291,12 @@ impl PlayerService {
             server_started_stream: false,
             last_snapshot: Instant::now(),
             last_tracks: Instant::now(),
-            last_meter_miss: None,
             last_picture: (0, 0, 0, 0, 0, 0, true, 0),
             dovi_filter_applied: false,
             preferred_audio_lang: "eng".to_string(),
             preferred_sub_lang: "eng".to_string(),
             subtitles_enabled: true,
             preferred_audio_device: "auto".to_string(),
-            last_audio_devices: Instant::now(),
             auto_sub_resolved_path: None,
             user_audio_track_id: None,
             user_sub_track_id: None,
@@ -1553,7 +1536,7 @@ impl PlayerCore {
                     audio_device
                 };
                 self.preferred_audio_device = dev.clone();
-                if let Ok(mpv) = self.mpv() {
+                if let Some(mpv) = self.mpv.as_ref().filter(|_| self.active_path.is_some()) {
                     apply_track_preferences_to_mpv(
                         mpv,
                         &default_audio_lang,
@@ -1979,7 +1962,6 @@ impl PlayerCore {
             }
             match event {
                 Event::FileLoaded => {
-                    self.last_meter_miss = None;
                     // Allow a full buffer wait even after a slow handshake.
                     self.load_started_at = Instant::now();
                     self.ever_loaded = true;
@@ -1991,8 +1973,6 @@ impl PlayerCore {
                     self.skip = None;
                     self.snapshot.write().seek_in_progress = false;
                     if let Some(mpv) = self.mpv.as_mut() {
-                        let _ = mpv.set_property("vo", VIDEO_OUTPUT);
-                        let _ = mpv.set_property("vid", "auto");
                         // Re-apply explicit picks after a same-file
                         // restart (retry / queue replay): loadfile resets
                         // aid/sid to auto-selection, which made the
@@ -2037,14 +2017,6 @@ impl PlayerCore {
                             )));
                         }
                     }
-                    let chapters = self.mpv.as_ref().map(read_chapters).unwrap_or_default();
-                    let file_size_bytes = self
-                        .active_path
-                        .as_ref()
-                        .filter(|p| !is_remote_stream_path(p))
-                        .and_then(|p| std::fs::metadata(p).ok())
-                        .map(|m| m.len())
-                        .unwrap_or(0);
                     {
                         let mut snapshot = self.snapshot.write();
                         snapshot.state = if paused {
@@ -2059,8 +2031,7 @@ impl PlayerCore {
                         snapshot.ram_ranges.clear();
                         snapshot.disk_ranges.clear();
                         snapshot.server_started_stream = self.server_started_stream;
-                        snapshot.chapters = chapters;
-                        snapshot.file_size_bytes = file_size_bytes;
+                        snapshot.chapters.clear();
                         snapshot.is_dolby_vision = false;
                         snapshot.error_message = None;
                         snapshot.retry_count = 0;
@@ -2129,11 +2100,13 @@ impl PlayerCore {
                     }
                 }
                 Event::StartFile => {
-                    self.dovi_filter_applied = false;
+                    let reset_filter = std::mem::take(&mut self.dovi_filter_applied);
                     self.load_started_at = Instant::now();
                     self.ever_loaded = false;
-                    if let Some(mpv) = self.mpv.as_mut() {
+                    if let Some(mpv) = self.mpv.as_mut().filter(|_| reset_filter) {
                         let _ = mpv.command("vf", &["remove", "@dovi"]);
+                        let _ = mpv.set_property("scale", "spline36");
+                        let _ = mpv.set_property("deband", "yes");
                         let _ = mpv.set_property("hwdec", "auto-safe");
                     }
                     let mut snap = self.snapshot.write();
@@ -2312,16 +2285,6 @@ impl PlayerCore {
                 if let Ok(value) = mpv.get_property::<bool>("mute") {
                     self.snapshot.write().muted = value;
                 }
-                // Some mpv builds expose no meter. Retry after a track change
-                // or delayed audio startup without polling 16 missing keys per tick.
-                if self
-                    .last_meter_miss
-                    .is_none_or(|t| t.elapsed().as_secs() >= 1)
-                {
-                    let peak = meter_peak(|key| mpv.get_property::<f64>(key).ok());
-                    self.last_meter_miss = peak.is_none().then(Instant::now);
-                    self.snapshot.write().audio_peak = peak.unwrap_or_default();
-                }
                 if let Ok(paused) = mpv.get_property::<bool>("pause") {
                     // Resume gate: while mpv pre-buffers into cache-pause
                     // (initial fill or after a seek/quality restart) the
@@ -2438,20 +2401,6 @@ impl PlayerCore {
                     self.snapshot.write().tracks = tracks;
                     self.last_tracks = Instant::now();
                 }
-                if self.last_audio_devices.elapsed().as_millis() >= 5000 {
-                    let devs = read_audio_devices(mpv);
-                    let cur = mpv
-                        .get_property::<String>("audio-device")
-                        .ok()
-                        .filter(|s| !s.trim().is_empty())
-                        .unwrap_or_else(|| self.preferred_audio_device.clone());
-                    let mut snap = self.snapshot.write();
-                    if !devs.is_empty() {
-                        snap.audio_devices = devs;
-                    }
-                    snap.audio_device = cur;
-                    self.last_audio_devices = Instant::now();
-                }
             }
             let position = {
                 let state = self.snapshot.read();
@@ -2518,19 +2467,6 @@ impl PlayerCore {
                 }),
             );
         }
-        let _ = mpv.set_property("vo", VIDEO_OUTPUT);
-        let _ = mpv.set_property("vid", "auto");
-        let _ = mpv.set_property("hr-seek", "yes");
-        let _ = mpv.set_property("hr-seek-framedrop", "yes");
-        let _ = mpv.set_property("cache", "yes");
-        let _ = mpv.set_property("cache-pause", "yes");
-        let _ = mpv.set_property("cache-pause-initial", "yes");
-        let _ = mpv.set_property("cache-pause-wait", 0.1_f64);
-        let _ = mpv.set_property("cache-secs", 30.0_f64);
-        let _ = mpv.set_property("demuxer-readahead-secs", 20.0_f64);
-        let _ = mpv.set_property("demuxer-seekable-cache", "yes");
-        let _ = mpv.set_property("demuxer-max-bytes", "64MiB");
-        let _ = mpv.set_property("demuxer-max-back-bytes", "16MiB");
         self.render_context = NonNull::new(context);
         Ok(())
     }
@@ -2542,7 +2478,7 @@ impl PlayerCore {
         height: i32,
         cached: bool,
     ) -> Result<bool, String> {
-        if self.mpv.is_none() {
+        if self.mpv.is_none() || !self.ever_loaded {
             return Ok(false);
         }
         self.ensure_render_context()?;
@@ -2603,16 +2539,6 @@ impl PlayerCore {
 
 fn media_position(time_pos: f64, stream_start: f64) -> f64 {
     time_pos + stream_start
-}
-
-fn meter_peak(mut sample: impl FnMut(&str) -> Option<f64>) -> Option<f32> {
-    let mut peak = None::<f64>;
-    for i in 0..16 {
-        if let Some(value) = sample(&format!("audio-1024/{i}/peak")) {
-            peak = Some(peak.unwrap_or_default().max(value));
-        }
-    }
-    peak.map(|value| value.min(1.0) as f32)
 }
 
 fn read_tracks(mpv: &Mpv) -> Vec<crate::PlayerTrack> {
@@ -2694,84 +2620,6 @@ fn read_tracks(mpv: &Mpv) -> Vec<crate::PlayerTrack> {
         mpv_sys::mpv_free_node_contents(&mut node);
     }
     tracks
-}
-
-fn read_chapters(mpv: &Mpv) -> Vec<crate::PlayerChapter> {
-    let Ok(name) = CString::new("chapter-list") else {
-        return Vec::new();
-    };
-    let mut node: mpv_sys::mpv_node = unsafe { std::mem::zeroed() };
-    let result = unsafe {
-        mpv_sys::mpv_get_property(
-            mpv.ctx.as_ptr(),
-            name.as_ptr(),
-            mpv_sys::mpv_format_MPV_FORMAT_NODE,
-            &mut node as *mut _ as *mut c_void,
-        )
-    };
-    if result < 0 {
-        return Vec::new();
-    }
-    let chapters = if node.format == mpv_sys::mpv_format_MPV_FORMAT_NODE_ARRAY {
-        unsafe {
-            let list = node.u.list;
-            if list.is_null() || (*list).num <= 0 || (*list).num > 1024 {
-                Vec::new()
-            } else {
-                (0..(*list).num as usize)
-                    .filter_map(|index| {
-                        let item = &*(*list).values.add(index);
-                        if item.format != mpv_sys::mpv_format_MPV_FORMAT_NODE_MAP {
-                            return None;
-                        }
-                        let fields = (*item.u.list).num;
-                        if fields <= 0 || fields > 64 {
-                            return None;
-                        }
-                        let mut title = String::new();
-                        let mut start_secs = None;
-                        for field in 0..fields as usize {
-                            let key = *(*item.u.list).keys.add(field);
-                            if key.is_null() {
-                                continue;
-                            }
-                            let key = std::ffi::CStr::from_ptr(key).to_string_lossy();
-                            let value = &*(*item.u.list).values.add(field);
-                            match key.as_ref() {
-                                "title" => {
-                                    if let Some(t) = node_string(value) {
-                                        title = t;
-                                    }
-                                }
-                                "time" => {
-                                    if value.format == mpv_sys::mpv_format_MPV_FORMAT_DOUBLE {
-                                        start_secs = Some(value.u.double_);
-                                    } else if value.format == mpv_sys::mpv_format_MPV_FORMAT_INT64 {
-                                        start_secs = Some(value.u.int64 as f64);
-                                    }
-                                }
-                                _ => {}
-                            }
-                        }
-                        let start = start_secs?;
-                        if title.trim().is_empty() {
-                            title = format!("Chapter {}", index + 1);
-                        }
-                        Some(crate::PlayerChapter {
-                            title,
-                            start_secs: start,
-                        })
-                    })
-                    .collect()
-            }
-        }
-    } else {
-        Vec::new()
-    };
-    unsafe {
-        mpv_sys::mpv_free_node_contents(&mut node);
-    }
-    chapters
 }
 
 unsafe fn node_string(node: &mpv_sys::mpv_node) -> Option<String> {
@@ -3066,14 +2914,6 @@ fn load_path(
     {
         return Err("Select an available local video.".into());
     }
-    let _ = mpv.set_property("cache-pause-wait", 0.1_f64);
-    let _ = mpv.set_property("cache-secs", 30.0_f64);
-    let _ = mpv.set_property("demuxer-readahead-secs", 20.0_f64);
-    let _ = mpv.set_property("demuxer-max-bytes", "64MiB");
-    let _ = mpv.set_property("demuxer-max-back-bytes", "16MiB");
-    let _ = mpv.set_property("vo", VIDEO_OUTPUT);
-    let _ = mpv.set_property("vid", "auto");
-    let _ = mpv.set_property("sub-auto", "fuzzy");
     apply_track_preferences_to_mpv(
         mpv,
         default_audio_lang,
@@ -3091,7 +2931,7 @@ fn load_path(
     let source = original.as_ref();
     mpv.command("loadfile", &[source, "replace"])
         .map_err(|error| error.to_string())?;
-    let devices = read_audio_devices(mpv);
+
     let mut state = snapshot.write();
     state.token = token;
     state.state = PlaybackState::Loading;
@@ -3111,9 +2951,7 @@ fn load_path(
     state.remote_starving = false;
     state.auto_quality_height = 0;
     state.measured_bw_kbps = 0;
-    if !devices.is_empty() {
-        state.audio_devices = devices;
-    }
+
     state.audio_device = if audio_device.trim().is_empty() {
         "auto".to_string()
     } else {

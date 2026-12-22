@@ -29,11 +29,7 @@ impl ValorShellApp {
         }
     }
     pub(super) fn start(&mut self, g: &Arc<Group>, fp: &str, at: f64) {
-        let list: Vec<_> = g
-            .files
-            .iter()
-            .filter(|v| v.available && Path::new(&v.item.file_path).is_file())
-            .collect();
+        let list: Vec<_> = g.files.iter().filter(|v| v.available).collect();
         let Some(index) = list.iter().position(|v| v.item.fingerprint == fp) else {
             self.issues
                 .insert(g.key.clone(), "File unavailable. Checking folders…".into());
@@ -50,9 +46,11 @@ impl ValorShellApp {
         self.play.last_motion = Some(Instant::now());
         self.play.last_saved = Some(Instant::now());
         self.player.events().try_iter().for_each(drop);
-        if let Err(e) = self.player.ensure_render_context() {
-            self.play.error = Some(e);
-            return;
+        if self.render_error.lock().is_some() {
+            if let Err(e) = self.player.ensure_render_context() {
+                self.play.error = Some(e);
+                return;
+            }
         }
         let tracks = self.tracks();
         let enabled = !tracks.off && (tracks.sub.is_some() || self.prefs.subs != "off");
@@ -423,14 +421,16 @@ impl ValorShellApp {
         let p = ui.painter().clone();
         p.rect_filled(r, 0, Color32::BLACK);
         let bridge = self.player.render_bridge();
-        p.add(video_surface(
-            r,
-            self.render_error.clone(),
-            Some(token),
-            0.,
-            false,
-            move |f, w, h, c| bridge.render_frame(f, w, h, c),
-        ));
+        if !matches!(s.state, State::Loading | State::Idle | State::Error) {
+            p.add(video_surface(
+                r,
+                self.render_error.clone(),
+                Some(token),
+                0.,
+                false,
+                move |f, w, h, c| bridge.render_frame(f, w, h, c),
+            ));
+        }
         if let Some(message) = s
             .error_message
             .clone()

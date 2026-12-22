@@ -116,12 +116,6 @@ fn video_surface(
                 None => true,
             };
             if needs_new {
-                if let Some(old) = slot.take() {
-                    unsafe {
-                        gl.delete_framebuffer(old.fbo);
-                        gl.delete_renderbuffer(old.rbo);
-                    }
-                }
                 unsafe {
                     if let (Ok(new_fbo), Ok(new_rbo)) =
                         (gl.create_framebuffer(), gl.create_renderbuffer())
@@ -136,12 +130,52 @@ fn video_surface(
                             Some(new_rbo),
                         );
                         gl.bind_renderbuffer(glow::RENDERBUFFER, None);
+                        if gl.check_framebuffer_status(glow::FRAMEBUFFER)
+                            != glow::FRAMEBUFFER_COMPLETE
+                        {
+                            gl.bind_framebuffer(
+                                glow::FRAMEBUFFER,
+                                std::num::NonZeroU32::new(fbo as u32).map(glow::NativeFramebuffer),
+                            );
+                            gl.delete_framebuffer(new_fbo);
+                            gl.delete_renderbuffer(new_rbo);
+                            return None;
+                        }
+                        // Keep a same-item image while the decoder is busy. Never
+                        // copy pixels from another queue item or stretch the frame.
+                        let mut retained = None;
+                        if let Some(old) = slot.take() {
+                            if token.is_some() && old.last_frame == token {
+                                gl.disable(glow::SCISSOR_TEST);
+                                gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(old.fbo));
+                                gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(new_fbo));
+                                let k = (w as f32 / old.w as f32).min(h as f32 / old.h as f32);
+                                let dx = (w - (old.w as f32 * k).round() as i32) / 2;
+                                let dy = (h - (old.h as f32 * k).round() as i32) / 2;
+                                gl.clear_buffer_f32_slice(glow::COLOR, 0, &[0., 0., 0., 1.]);
+                                gl.blit_framebuffer(
+                                    0,
+                                    0,
+                                    old.w,
+                                    old.h,
+                                    dx,
+                                    dy,
+                                    w - dx,
+                                    h - dy,
+                                    glow::COLOR_BUFFER_BIT,
+                                    glow::LINEAR,
+                                );
+                                retained = token;
+                            }
+                            gl.delete_framebuffer(old.fbo);
+                            gl.delete_renderbuffer(old.rbo);
+                        }
                         gl.bind_framebuffer(
                             glow::FRAMEBUFFER,
                             std::num::NonZeroU32::new(fbo as u32).map(glow::NativeFramebuffer),
                         );
                         *slot = Some(VideoSurface {
-                            last_frame: None,
+                            last_frame: retained,
                             padding: None,
                             samples: 0,
                             fbo: new_fbo,
@@ -156,11 +190,12 @@ fn video_surface(
                 (
                     s.fbo.0.get() as i32,
                     token.is_some() && s.last_frame == token,
+                    needs_new,
                 )
             })
         });
 
-        let Some((target_fbo, cached)) = surface else {
+        let Some((target_fbo, cached, resized)) = surface else {
             return;
         };
         unsafe {
@@ -171,7 +206,7 @@ fn video_surface(
             gl.disable(glow::STENCIL_TEST);
             gl.viewport(0, 0, w, h);
         }
-        let fresh = match render(target_fbo, w, h, cached) {
+        let fresh = match render(target_fbo, w, h, cached && !resized) {
             Ok(fresh) => {
                 *callback_error.lock() = None;
                 fresh
@@ -349,8 +384,8 @@ use crate::{
     metadata::{self, Hit, Request, TmdbSeriesInfo, Update},
 };
 use egui::{
-    pos2, vec2, Align, Align2, Button, Color32, FontId, Frame, Key, Layout, Rect, RichText,
-    ScrollArea, Sense, Stroke, Ui, UiBuilder,
+    pos2, vec2, Align, Align2, Color32, FontId, Frame, Key, Layout, Rect, RichText, ScrollArea,
+    Sense, Stroke, Ui, UiBuilder,
 };
 use std::{
     collections::{HashMap, HashSet},
