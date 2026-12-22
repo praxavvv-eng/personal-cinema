@@ -207,7 +207,10 @@ impl PlayerService {
             let _ = init.set_option("ytdl", false);
             let _ = init.set_option("load-scripts", false);
             let _ = init.set_option("access-references", false);
-            let _ = init.set_option("demuxer-lavf-o", "protocol_whitelist=file,pipe,data,crypto");
+            let _ = init.set_option(
+                "demuxer-lavf-o",
+                "protocol_whitelist=[file,pipe,data,crypto]",
+            );
             // EOF must reach EndFile so the queue can advance or close.
             init.set_option("keep-open", "no")?;
             let _ = init.set_option("hwdec", "auto-safe");
@@ -1930,7 +1933,13 @@ impl PlayerCore {
 
     fn play_queue_path(&mut self, path: Option<PathBuf>, token: u64) -> Result<(), String> {
         if let Some(path) = path {
-            let _ = self.ensure_render_context();
+            // All changes of item invalidate old asynchronous seeks, tracks and frames.
+            let token = token.saturating_add(1);
+            self.token = token;
+            *self.seek_guard.lock() = None;
+            self.skip = None;
+            #[cfg(not(test))]
+            self.ensure_render_context()?;
             self.pending_seek_secs = 0.0;
             self.start_offset_secs = 0.0;
             self.server_started_stream = false;
@@ -2181,7 +2190,11 @@ impl PlayerCore {
                         });
                     }
                     let next = self.queue.advance_next();
-                    let _ = self.play_queue_path(next, self.token);
+                    if let Err(error) = self.play_queue_path(next, self.token) {
+                        let mut snap = self.snapshot.write();
+                        snap.state = PlaybackState::Error;
+                        snap.error_message = Some(error);
+                    }
                     self.publish_queue();
                 }
                 Event::EndFile(reason) => {
@@ -4205,6 +4218,9 @@ fn load_path(
     state.title = Some(title.clone());
     state.position_secs = resume_secs.max(0.0);
     state.duration_secs = 0.0;
+    state.tracks.clear();
+    state.chapters.clear();
+    state.seek_in_progress = false;
     state.error_message = None;
     state.next_retry_at_ms = 0;
     state.remote_starving = false;

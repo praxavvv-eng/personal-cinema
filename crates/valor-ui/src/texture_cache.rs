@@ -98,9 +98,7 @@ impl LruTextureCache {
                         }
                     };
                     let (fp, path) = item;
-                    let decoded = decode_disk_thumbnail(&path).filter(|image| {
-                        !fp.starts_with("history-thumb:") || !is_blank_history_frame(image)
-                    });
+                    let decoded = decode_disk_thumbnail(&path);
                     if tx
                         .send(DecodedImage {
                             fingerprint: fp,
@@ -175,7 +173,7 @@ impl LruTextureCache {
         }
     }
 
-    fn insert_texture(&mut self, ctx: &Context, fingerprint: String, handle: TextureHandle) {
+    fn insert_texture(&mut self, _ctx: &Context, fingerprint: String, handle: TextureHandle) {
         if let Some(old) = self.gpu_textures.remove(&fingerprint) {
             self.gpu_bytes -= old.byte_size();
             self.access_order.retain(|key| key != &fingerprint);

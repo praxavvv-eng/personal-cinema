@@ -23,4 +23,18 @@ jobs:
           ./download-mpv.ps1
           "$PWD/libmpv" >> $env:GITHUB_PATH
       - run: cargo fmt --all -- --check
-      - run: cargo test --release --locked --workspace --lib --no-fail-fast
+      - run: cargo test --release --locked --workspace --lib --no-fail-fast --keep-going
+      - run: cargo build --release --locked -p valor-app
+      - run: cargo clippy --release --locked --workspace --all-targets --no-deps
+      - run: |
+          if (!(Test-Path "${env:ProgramFiles(x86)}/NSIS/makensis.exe")) { choco install nsis -y --no-progress }
+          ./packaging/build-windows.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Personal-Cinema-x64
+          compression-level: 0
+          path: |
+            dist/*.zip
+            dist/*.exe
+            dist/*.txt
+          if-no-files-found: error
