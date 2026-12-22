@@ -36,6 +36,12 @@ pub struct TmdbSeriesInfo {
     pub total_episodes: u32,
     #[serde(default)]
     pub title_logo: Option<String>,
+    #[serde(default)]
+    pub cast: Vec<String>,
+    #[serde(default)]
+    pub runtime: Option<u32>,
+    #[serde(default)]
+    pub enriched: bool,
     pub poster: Option<String>,
     pub backdrop: Option<String>,
     pub seasons: BTreeMap<u32, u32>,
@@ -100,6 +106,25 @@ fn details(kind: &str, title: &str, detail_json: &Value) -> Option<TmdbSeriesInf
             .and_then(|v| v.as_u64())
             .unwrap_or(0) as u32,
 
+        enriched: true,
+        runtime: detail_json["runtime"]
+            .as_u64()
+            .or_else(|| detail_json["episode_run_time"][0].as_u64())
+            .map(|x| x as u32),
+        cast: detail_json["credits"]["cast"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|c| c["name"].as_str().map(str::to_owned))
+            .take(7)
+            .collect(),
+        title_logo: detail_json["images"]["logos"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|l| l["file_path"].as_str().is_some_and(|s| s.ends_with(".png")))
+            .max_by_key(|l| l["iso_639_1"] == "en")
+            .and_then(|l| l["file_path"].as_str().map(str::to_owned)),
         poster: detail_json["poster_path"].as_str().map(String::from),
         backdrop: detail_json["backdrop_path"].as_str().map(String::from),
         ..Default::default()
@@ -226,6 +251,11 @@ impl Client {
         for attempt in 0..=2 {
             std::thread::sleep(Duration::from_millis(160 * (1 << attempt)));
             let mut url = format!("https://api.themoviedb.org/3/{path}");
+            if (path.starts_with("tv/") || path.starts_with("movie/"))
+                && path.matches('/').count() == 1
+            {
+                url.push_str("?append_to_response=credits,images&include_image_language=en,null");
+            }
             let key = self.token.len() == 32 && self.token.bytes().all(|b| b.is_ascii_hexdigit());
             if key {
                 url.push(if url.contains('?') { '&' } else { '?' });
@@ -376,7 +406,8 @@ fn resolve(
             }
         }
     }
-    let valid = previous.filter(|(m, t)| m.tmdb_id == id && now - t < 7 * 86400 && !refresh);
+    let valid =
+        previous.filter(|(m, t)| m.tmdb_id == id && m.enriched && now - t < 7 * 86400 && !refresh);
     let mut changed = valid.is_none();
     let (mut info, at) = if let Some(v) = valid {
         v
@@ -657,4 +688,19 @@ fn sticky_folder_matches_once_across_new_seasons_and_remaps() {
         Ok(serde_json::json!({"episodes":[]}))
     })
     .unwrap();
+}
+
+#[test]
+fn display_metadata_keeps_old_cache_readable() {
+    let info=details("movie","A",&serde_json::json!({"id":1,"runtime":121,"credits":{"cast":[{"name":"Actor"}]},"images":{"logos":[{"iso_639_1":"en","file_path":"/mark.png"}]}})).unwrap();
+    assert_eq!(info.runtime, Some(121));
+    assert_eq!(info.title_logo.as_deref(), Some("/mark.png"));
+    assert_eq!(info.cast, ["Actor"]);
+    let mut old = serde_json::to_value(info).unwrap();
+    for k in ["runtime", "cast", "title_logo", "enriched"] {
+        old.as_object_mut().unwrap().remove(k);
+    }
+    let decoded: TmdbSeriesInfo = serde_json::from_value(old).unwrap();
+    assert_eq!(decoded.tmdb_id, 1);
+    assert!(!decoded.enriched);
 }

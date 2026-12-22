@@ -563,7 +563,8 @@ impl ValorShellApp {
             small(&mut body, "Choose a local folder to start your library.");
             body.add_space(12.);
             if pill(&mut body, icon::FOLDER_OPEN, "Choose folders", true).clicked() {
-                self.page = 6
+                self.page = 6;
+                self.settings_tab = 0;
             }
             return;
         }

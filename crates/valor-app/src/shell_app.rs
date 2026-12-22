@@ -369,6 +369,7 @@ use valor_player::{
 use valor_ui::{texture_cache::LruTextureCache, *};
 mod home;
 mod playback;
+mod settings;
 const PAGES: [&str; 7] = [
     "Home",
     "Search",
@@ -416,6 +417,9 @@ impl Art {
     }
 }
 pub struct ValorShellApp {
+    prefs: settings::Preferences,
+    settings_tab: usize,
+    has_key: bool,
     shelves: home::Shelves,
     db: Arc<Database>,
     worker: Worker,
@@ -486,7 +490,20 @@ impl ValorShellApp {
         } else {
             None
         }));
+        let prefs: settings::Preferences = db
+            .get_kv("lunar/preferences")?
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        apply(&ctx, prefs.color());
+        let saved = if native {
+            credentials::read()
+        } else {
+            String::new()
+        };
         Ok(Self {
+            prefs,
+            settings_tab: 0,
+            has_key: !saved.is_empty(),
             shelves: home::Shelves {
                 dirty: true,
                 ..Default::default()
@@ -500,11 +517,7 @@ impl ValorShellApp {
             detail: None,
             season: None,
             query: String::new(),
-            token: if native {
-                credentials::read()
-            } else {
-                String::new()
-            },
+            token: saved,
             note: String::new(),
             issues: Default::default(),
             meta: Default::default(),
@@ -593,88 +606,6 @@ impl ValorShellApp {
         self.refresh();
     }
 
-    fn settings(&mut self, ui: &mut Ui) {
-        title(ui, "Settings");
-        ui.add_space(8.);
-        ui.label(RichText::new("Library folders").size(19.).strong());
-        small(
-            ui,
-            "Choose separate folders. Personal Cinema reads your videos in place.",
-        );
-        for (i, cat) in CATS.iter().enumerate() {
-            let group = Frame::new().fill(PANEL).corner_radius(10).inner_margin(12);
-            group.show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    ui.strong(*cat);
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let chosen = !self.roots[i].as_os_str().is_empty();
-                        if ui
-                            .button(if chosen { "Change" } else { "Choose folder" })
-                            .clicked()
-                        {
-                            let dialog =
-                                rfd::FileDialog::new().set_title(format!("Choose {cat} folder"));
-                            if let Some(p) = dialog.pick_folder() {
-                                self.set_root(i, valor_core::normalize_path(&p));
-                            }
-                        } else if chosen && ui.button("Disconnect").clicked() {
-                            self.set_root(i, PathBuf::new());
-                        }
-                    });
-                });
-                if !self.roots[i].as_os_str().is_empty() {
-                    small(ui, self.roots[i].display().to_string());
-                    ui.colored_label(LIT, &self.status[i]);
-                }
-            });
-        }
-        if ui.button("Check folders now").clicked() {
-            self.refresh();
-        }
-        if !self.note.is_empty() {
-            ui.colored_label(LIT, &self.note);
-        }
-        ui.add_space(12.);
-        ui.label(RichText::new("TMDB metadata").size(19.).strong());
-        small(ui,"Use a v3 API key or a v4 read token. Saved in Windows Credential Manager. Clear and save to work offline.");
-        ui.horizontal(|ui| {
-            ui.add(
-                egui::TextEdit::singleline(&mut self.token)
-                    .password(true)
-                    .hint_text("TMDB key or token")
-                    .desired_width((ui.available_width() - 125.).max(140.)),
-            );
-            if primary(ui, "Save").clicked() {
-                self.token = self.token.trim().into();
-                self.note = if credentials::save(&self.token) {
-                    self.refresh();
-                    if self.token.is_empty() {
-                        "Credential cleared.".into()
-                    } else {
-                        "Credential saved. Checking metadata…".into()
-                    }
-                } else {
-                    "Windows could not store this credential.".into()
-                };
-            }
-        });
-        if let Some(error) = self.issues.values().next() {
-            small(ui, error);
-        }
-        ui.add_space(12.);
-        ui.separator();
-        ui.strong("Credits");
-        ui.image((self.logo.id(), vec2(64., 46.)));
-        small(
-            ui,
-            "This product uses the TMDB API but is not endorsed or certified by TMDB.",
-        );
-        small(
-            ui,
-            "Personal Cinema 1.0 • Based on Valor by harsheye. See the included licenses.",
-        );
-    }
     fn latest<'a>(&'a self, g: &'a Group) -> Option<(&'a Video, &'a PlaybackPosition)> {
         g.files
             .iter()
@@ -694,104 +625,86 @@ impl ValorShellApp {
                 .find_map(|v| v.name.season.filter(|s| *s > 0))
         });
     }
-    fn grid(&mut self, ui: &mut Ui, items: &[Arc<Group>]) {
-        let w = ui.available_width();
-        let cols = (((w + 10.) / 161.).floor() as usize).max(2);
-        let width = ((w - (cols - 1) as f32 * 10.) / cols as f32).floor();
-        for row in items.chunks(cols) {
-            ui.horizontal_top(|ui| {
-                for g in row {
-                    let (r, b) =
-                        ui.allocate_exact_size(vec2(width, width * 1.46 + 54.), Sense::click());
-                    if !ui.is_rect_visible(r) {
-                        continue;
-                    }
-                    let m = self.meta.get(&g.key);
-                    let title = m.map_or(&g.title, |v| &v.name);
-                    let rect = Rect::from_min_size(r.min, vec2(width, width * 1.46));
-                    let p = ui.painter();
-                    let hov = ui.ctx().animate_bool_with_time(b.id, b.hovered(), 0.15);
-                    if let Some(texture) =
-                        self.art
-                            .load(ui.ctx(), "w342", m.and_then(|v| v.poster.as_deref()))
-                    {
-                        picture(p, rect, &texture, 10)
-                    } else {
-                        p.rect_filled(rect, 10, TILE);
-                        let shade = [
-                            Color32::from_rgb(106, 75, 53),
-                            Color32::from_rgb(47, 87, 97),
-                            Color32::from_rgb(94, 65, 84),
-                            Color32::from_rgb(60, 70, 111),
-                        ][g.cat];
-                        p.rect_filled(rect.shrink(7.), 7, shade);
-                        let initials = title
-                            .split_whitespace()
-                            .take(2)
-                            .filter_map(|w| w.chars().next())
-                            .collect::<String>()
-                            .to_uppercase();
-                        p.text(
-                            rect.center(),
-                            Align2::CENTER_CENTER,
-                            initials,
-                            FontId::proportional(width * 0.3),
-                            WHITE,
-                        );
-                    }
-                    if hov > 0. {
-                        p.rect_stroke(
-                            rect,
-                            10,
-                            Stroke::new(2., LIT.gamma_multiply(hov)),
-                            egui::StrokeKind::Inside,
-                        );
-                    }
-                    let latest = self.latest(g);
-                    if let Some((_, v)) = latest {
-                        progress(p, rect, (v.position_secs / v.duration_secs.max(1.)) as f32);
-                    }
-                    label_at(
-                        ui,
-                        Rect::from_min_size(rect.left_bottom() + vec2(0., 7.), vec2(width, 20.)),
-                        title,
-                        15.,
-                        WHITE,
-                    );
-                    let sub = if let Some((v, p)) = latest {
-                        if g.cat == 0 {
-                            format!("Resume • {}", clock(p.position_secs))
-                        } else {
-                            format!(
-                                "{} • {}",
-                                episode_number(v, m.map(|v| v.as_ref())),
-                                clock(p.position_secs)
-                            )
-                        }
-                    } else if !g.files.iter().any(|v| v.available) {
-                        "Offline".into()
-                    } else if g.cat == 0 {
-                        m.map(|m| m.release_year.clone())
-                            .or_else(|| g.year.map(|y| y.to_string()))
-                            .unwrap_or_else(|| "Movie".into())
-                    } else {
-                        format!("{}  •  {} local", CATS[g.cat], g.files.len())
-                    };
-                    label_at(
-                        ui,
-                        Rect::from_min_size(rect.left_bottom() + vec2(0., 29.), vec2(width, 18.)),
-                        &sub,
-                        13.,
-                        SOFT,
-                    );
-                    if b.on_hover_cursor(egui::CursorIcon::PointingHand)
-                        .on_hover_text(title)
-                        .clicked()
-                    {
-                        self.open(g);
-                    }
+    fn catalogue(&mut self, ui: &mut Ui) {
+        self.rebuild();
+        title(ui, PAGES[self.page]);
+        ui.add_space(8.);
+        let list = if self.page == 1 {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.query)
+                    .font(medium(16.))
+                    .margin(14.)
+                    .desired_width(f32::INFINITY)
+                    .hint_text("Search titles and local files"),
+            );
+            ui.add_space(16.);
+            if self
+                .shelves
+                .filter
+                .as_ref()
+                .is_none_or(|(_, q)| q != &self.query)
+            {
+                let q = self.query.trim().to_lowercase();
+                self.shelves.results = self
+                    .groups
+                    .iter()
+                    .filter(|g| {
+                        q.is_empty()
+                            || g.title.to_lowercase().contains(&q)
+                            || self
+                                .meta
+                                .get(&g.key)
+                                .is_some_and(|m| m.name.to_lowercase().contains(&q))
+                            || g.files
+                                .iter()
+                                .any(|v| v.item.file_path.to_lowercase().contains(&q))
+                    })
+                    .cloned()
+                    .collect();
+                self.shelves.filter = Some((1, self.query.clone()));
+            }
+            &self.shelves.results
+        } else {
+            &self.shelves.rows[self.page]
+        };
+        if list.is_empty() {
+            if self.page == 1 && !self.query.is_empty() {
+                small(ui, "No matches. Try a different title or filename.");
+            } else {
+                small(ui, "No titles here yet.");
+                if pill(ui, icon::FOLDER_OPEN, "Library folders", true).clicked() {
+                    self.page = 6;
+                    self.settings_tab = 0;
                 }
-            });
+            }
+            return;
+        }
+        let n = list.len();
+        let w = ui.available_width();
+        let cols = (w / 185.).floor().max(2.) as usize;
+        let cw = ((w + 18.) / cols as f32 - 18.).floor();
+        let rh = cw * 1.48 + 71.;
+        let (all, _) =
+            ui.allocate_exact_size(vec2(w, n.div_ceil(cols) as f32 * rh), Sense::hover());
+        let start = ((ui.clip_rect().top() - all.top()) / rh).floor().max(0.) as usize * cols;
+        let end = ((ui.clip_rect().bottom() - all.top()) / rh).ceil().max(0.) as usize * cols;
+        for j in start..end.min(n) {
+            let g = if self.page == 1 {
+                self.shelves.results[j].clone()
+            } else {
+                self.shelves.rows[self.page][j].clone()
+            };
+            let rect = Rect::from_min_size(
+                all.min + vec2((j % cols) as f32 * (cw + 18.), (j / cols) as f32 * rh),
+                vec2(cw, rh),
+            );
+            let mut card = ui.new_child(
+                UiBuilder::new()
+                    .id_salt(j)
+                    .max_rect(rect)
+                    .layout(Layout::top_down(Align::Min)),
+            );
+            self.card(&mut card, &g, cw, true, false);
         }
     }
     fn browse(&mut self, ui: &mut Ui) {
@@ -812,77 +725,7 @@ impl ValorShellApp {
             self.home(ui);
             return;
         }
-        title(ui, PAGES[self.page]);
-        ui.add_space(6.);
-        if self.page == 1 {
-            ui.add(
-                egui::TextEdit::singleline(&mut self.query)
-                    .desired_width(f32::INFINITY)
-                    .hint_text("Find a film, series or local filename"),
-            );
-        }
-        let q = self.query.trim().to_lowercase();
-        let mut list: Vec<_> = self
-            .groups
-            .iter()
-            .filter(|g| match self.page {
-                0 => true,
-                1 => {
-                    q.is_empty()
-                        || g.title.to_lowercase().contains(&q)
-                        || self
-                            .meta
-                            .get(&g.key)
-                            .is_some_and(|m| m.name.to_lowercase().contains(&q))
-                        || g.files
-                            .iter()
-                            .any(|v| v.item.file_path.to_lowercase().contains(&q))
-                }
-                n => n == g.cat + 2,
-            })
-            .cloned()
-            .collect();
-        if list.is_empty() {
-            ui.add_space(24.);
-            let card = Frame::new().fill(PANEL).corner_radius(14).inner_margin(26);
-            card.show(ui,|ui|{
-                ui.set_width(ui.available_width());
-                if self.page==1&&!q.is_empty(){
-                    ui.heading("No matching titles");
-                    small(ui,"Try a different title or filename.");
-                }else{
-                    let category=self.page.checked_sub(2).filter(|i|*i<4);
-                    let selected=category.is_some_and(|i|!self.roots[i].as_os_str().is_empty());
-                    ui.label(RichText::new(if selected{"No videos here yet"}else{"Your library starts here"}).size(23.));
-                    if let Some(i)=category.filter(|_|selected){
-                        small(ui,self.roots[i].display().to_string());
-                        small(ui,&self.status[i]);
-                    }else{
-                        small(ui,"Choose a folder for your films or series. New videos appear automatically.");
-                    }
-                    ui.add_space(4.);
-                    if primary(ui,if selected{"Manage folders"}else{"Choose folders"}).clicked(){self.page=6;}
-                }
-            });
-            return;
-        }
-        if self.page == 0 {
-            let mut playing: Vec<_> = list
-                .iter()
-                .filter(|g| self.latest(g).is_some())
-                .cloned()
-                .collect();
-            playing.sort_by_key(|g| std::cmp::Reverse(self.latest(g).map(|(_, p)| p.updated_at)));
-            if !playing.is_empty() {
-                ui.heading("Continue Watching");
-                self.grid(ui, &playing);
-                ui.add_space(10.)
-            }
-            list.sort_by_key(|g| std::cmp::Reverse(g.added));
-            list.truncate(30);
-            ui.heading("Recently Added");
-        }
-        self.grid(ui, &list);
+        self.catalogue(ui);
     }
 }
 fn episode_number(v: &Video, m: Option<&TmdbSeriesInfo>) -> String {
@@ -940,155 +783,116 @@ impl eframe::App for ValorShellApp {
 impl ValorShellApp {
     fn details(&mut self, ui: &mut Ui, g: &Arc<Group>) {
         let info = self.meta.get(&g.key).cloned().unwrap_or_default();
-        if ui.button(format!("‹   {}", PAGES[self.page])).clicked() {
-            self.detail = None;
-            return;
-        }
-        let name = if info.name.is_empty() {
-            &g.title
-        } else {
-            &info.name
-        };
-        let width = ui.available_width();
-        if let Some(t) = self.art.load(ui.ctx(), "w1280", info.backdrop.as_deref()) {
-            let (r, _) = ui.allocate_exact_size(
-                vec2(width, (width * 0.32).clamp(142., 310.)),
-                Sense::hover(),
-            );
-            picture(ui.painter(), r, &t, 12);
-        }
-        ui.add_space(4.);
-        ui.horizontal_top(|ui| {
-            if let Some(t) = self.art.load(ui.ctx(), "w342", info.poster.as_deref()) {
-                let (r, _) = ui.allocate_exact_size(vec2(116., 174.), Sense::hover());
-                picture(ui.painter(), r, &t, 9);
-            }
-            ui.vertical(|ui| {
-                title(ui, name);
-                let mut facts = vec![CATS[g.cat].to_owned()];
-                if !info.release_year.is_empty() {
-                    facts.push(info.release_year.clone())
-                } else if let Some(y) = g.year {
-                    facts.push(y.to_string())
+        self.hero(ui, g, false);
+        let pad = (ui.available_width() * 0.038).clamp(20., 72.);
+        Frame::new()
+            .inner_margin(egui::Margin::symmetric(pad as i8, 0))
+            .show(ui, |ui| {
+                if g.cat == 0 {
+                    small(
+                        ui,
+                        Path::new(&g.files[0].item.file_path)
+                            .file_name()
+                            .unwrap_or_default()
+                            .to_string_lossy(),
+                    );
                 }
-                if info.vote_average > 0. {
-                    facts.push(format!("{:.1} / 10", info.vote_average))
+                if let Some(e) = self.issues.get(&g.key) {
+                    small(ui, e);
                 }
-                facts.extend(info.genres.iter().take(3).cloned());
-                small(ui, facts.join("   •   "));
-                if !info.overview.is_empty() {
-                    ui.label(&info.overview);
+                if self.hits.contains_key(&g.key)
+                    && !self.match_open
+                    && ui.button("Choose a TMDB match").clicked()
+                {
+                    self.match_open = true;
                 }
-                let resume = self
-                    .latest(g)
-                    .map(|(v, p)| (v.item.fingerprint.clone(), p.position_secs));
-                let first = g
-                    .files
-                    .iter()
-                    .find(|v| {
-                        v.available
-                            && !self
-                                .positions
-                                .get(&v.item.fingerprint)
-                                .is_some_and(|p| p.completed)
-                            && v.name.season != Some(0)
-                    })
-                    .or_else(|| g.files.iter().find(|v| v.available));
-                ui.horizontal_wrapped(|ui| {
-                    if let Some((fp, at)) = &resume {
-                        if primary(ui, &format!("Resume   {}", clock(*at))).clicked() {
-                            self.start(g, fp, *at);
-                        }
-                        if ui.button("From start").clicked() {
-                            self.start(g, fp, 0.)
-                        }
-                    } else if let Some(file) = first {
-                        if primary(ui, "Play").clicked() {
-                            self.start(g, &file.item.fingerprint, 0.)
-                        }
-                    } else {
-                        small(ui, "Offline • reconnect the drive");
+                if self.match_open {
+                    Frame::new()
+                        .fill(PANEL)
+                        .corner_radius(10)
+                        .inner_margin(14)
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.horizontal_wrapped(|ui| {
+                                let edit = ui.add(
+                                    egui::TextEdit::singleline(&mut self.search_title)
+                                        .desired_width(190.),
+                                );
+                                if ui.button("Search TMDB").clicked()
+                                    || edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))
+                                {
+                                    let _ = self.send.send(Request::Find(
+                                        (**g).clone(),
+                                        self.search_title.clone(),
+                                    ));
+                                    self.issues.insert(g.key.clone(), "Searching…".into());
+                                }
+                                if info.tmdb_id > 0 && ui.button("Refresh").clicked() {
+                                    let _ = self.send.send(Request::Refresh((**g).clone()));
+                                    self.match_open = false;
+                                }
+                            });
+                            if let Some(hits) = self.hits.get(&g.key) {
+                                if hits.is_empty() {
+                                    small(ui, "No results. Try another spelling.")
+                                } else {
+                                    small(
+                                        ui,
+                                        if g.cat == 0 {
+                                            "Choose the film"
+                                        } else {
+                                            "Apply one match to the entire series folder"
+                                        },
+                                    );
+                                }
+                                for hit in hits {
+                                    if ui
+                                        .button(format!(
+                                            "{}   {}    ·    #{}",
+                                            hit.title, hit.year, hit.id
+                                        ))
+                                        .on_hover_text(&hit.overview)
+                                        .clicked()
+                                    {
+                                        let _ =
+                                            self.send.send(Request::Choose((**g).clone(), hit.id));
+                                        self.match_open = false;
+                                        self.issues
+                                            .insert(g.key.clone(), "Fetching details…".into());
+                                    }
+                                }
+                            }
+                        });
+                }
+
+                if g.cat != 0 {
+                    self.episodes(ui, g, &info);
+                }
+                ui.add_space(18.);
+                ui.horizontal_top(|ui| {
+                    if let Some(poster) = self.art.load(ui.ctx(), "w342", info.poster.as_deref()) {
+                        let (r, _) = ui.allocate_exact_size(vec2(110., 165.), Sense::hover());
+                        picture(ui.painter(), r, &poster, 9);
+                        ui.add_space(10.);
                     }
-                    if ui
-                        .button(if info.tmdb_id > 0 {
-                            "Change match"
-                        } else {
-                            "Match on TMDB"
-                        })
-                        .clicked()
-                    {
-                        self.match_open = !self.match_open;
-                    }
-                });
-            });
-        });
-        if g.cat == 0 {
-            small(ui, &g.files[0].item.file_path);
-        }
-        if let Some(e) = self.issues.get(&g.key) {
-            small(ui, e);
-        }
-        if self.hits.contains_key(&g.key)
-            && !self.match_open
-            && ui.button("Choose a TMDB match").clicked()
-        {
-            self.match_open = true;
-        }
-        if self.match_open {
-            Frame::new()
-                .fill(PANEL)
-                .corner_radius(10)
-                .inner_margin(14)
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.horizontal_wrapped(|ui| {
-                        let edit = ui.add(
-                            egui::TextEdit::singleline(&mut self.search_title).desired_width(190.),
-                        );
-                        if ui.button("Search TMDB").clicked()
-                            || edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))
-                        {
-                            let _ = self
-                                .send
-                                .send(Request::Find((**g).clone(), self.search_title.clone()));
-                            self.issues.insert(g.key.clone(), "Searching…".into());
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new("About").font(bold(19.)));
+                        if !info.overview.is_empty() {
+                            ui.label(&info.overview);
                         }
-                        if info.tmdb_id > 0 && ui.button("Refresh").clicked() {
-                            let _ = self.send.send(Request::Refresh((**g).clone()));
-                            self.match_open = false;
+                        if let Some(minutes) = info.runtime {
+                            small(ui, format!("{} min", minutes));
+                        }
+                        if !info.cast.is_empty() {
+                            ui.add_space(8.);
+                            ui.label(RichText::new("Cast").font(medium(15.)));
+                            small(ui, info.cast.join("    /    "));
                         }
                     });
-                    if let Some(hits) = self.hits.get(&g.key) {
-                        if hits.is_empty() {
-                            small(ui, "No results. Try another spelling.")
-                        } else {
-                            small(
-                                ui,
-                                if g.cat == 0 {
-                                    "Choose the film"
-                                } else {
-                                    "Apply one match to the entire series folder"
-                                },
-                            );
-                        }
-                        for hit in hits {
-                            if ui
-                                .button(format!("{}   {}    ·    #{}", hit.title, hit.year, hit.id))
-                                .on_hover_text(&hit.overview)
-                                .clicked()
-                            {
-                                let _ = self.send.send(Request::Choose((**g).clone(), hit.id));
-                                self.match_open = false;
-                                self.issues
-                                    .insert(g.key.clone(), "Fetching details…".into());
-                            }
-                        }
-                    }
                 });
-        }
-        if g.cat == 0 {
-            return;
-        }
+            });
+    }
+    fn episodes(&mut self, ui: &mut Ui, g: &Arc<Group>, info: &TmdbSeriesInfo) {
         ui.add_space(12.);
         let mut seasons: Vec<_> = g.files.iter().map(|v| info.season(v)).collect();
         seasons.sort();
@@ -1101,7 +905,7 @@ impl ValorShellApp {
                 .unwrap_or(seasons[0])
         }
         ui.horizontal_wrapped(|ui| {
-            ui.heading("Episodes");
+            ui.label(RichText::new("Episodes").font(bold(20.)));
             for s in seasons {
                 let label = match s {
                     Some(0) => "Specials".into(),
@@ -1119,7 +923,29 @@ impl ValorShellApp {
         }
         let episodes = self.season.and_then(|s| info.episodes.get(&s));
         let active_season = self.season;
-        for v in g.files.iter().filter(|v| info.season(v) == active_season) {
+
+        let width = ui.available_width();
+        let cols = ((width + 16.) / 272.).floor().max(2.) as usize;
+        let cw = ((width + 16.) / cols as f32 - 16.).floor();
+        let ch = cw * 0.5625;
+        let files: Vec<_> = g
+            .files
+            .iter()
+            .filter(|v| info.season(v) == active_season)
+            .collect();
+        let height = ch + 82.;
+        let (all, _) = ui.allocate_exact_size(
+            vec2(width, height * files.len().div_ceil(cols) as f32),
+            Sense::hover(),
+        );
+        for (i, v) in files.iter().enumerate() {
+            let cover = Rect::from_min_size(
+                all.min + vec2((i % cols) as f32 * (cw + 16.), (i / cols) as f32 * height),
+                vec2(cw, ch),
+            );
+            if !ui.is_rect_visible(cover.expand(75.)) {
+                continue;
+            }
             let fp = &v.item.fingerprint;
             let ep = v.name.ep.and_then(|e| episodes?.get(&e));
             let pos = self.positions.get(fp);
@@ -1127,7 +953,7 @@ impl ValorShellApp {
                 .filter(|p| !p.completed && p.position_secs > 1.)
                 .map_or(0., |p| p.position_secs);
             let watched = pos.is_some_and(|p| p.completed);
-            let label = episode_number(v, Some(&info));
+            let label = episode_number(v, Some(info));
             let fname = Path::new(&v.item.file_path)
                 .file_name()
                 .unwrap_or_default()
@@ -1136,128 +962,157 @@ impl ValorShellApp {
                 .map(|e| e.title.as_str())
                 .filter(|s| !s.is_empty())
                 .unwrap_or(&fname);
-            let (r, b) = ui.allocate_exact_size(vec2(width, 100.), Sense::click());
-            if ui.is_rect_visible(r) {
-                let p = ui.painter();
-                p.rect_filled(r, 10, if b.hovered() { TILE } else { PANEL });
-                let thumb = Rect::from_min_size(
-                    r.min + vec2(10., 10.),
-                    vec2(if width > 570. { 142. } else { 82. }, 80.),
+
+            let hit = ui.interact(cover, ui.id().with(fp), Sense::click());
+            let t = focus(ui, &hit, cover, 10);
+            let p = ui.painter();
+            p.rect_filled(cover, 10, TILE);
+            if let Some(tex) =
+                self.art
+                    .load(ui.ctx(), "w300", ep.and_then(|e| e.still_path.as_deref()))
+            {
+                picture(p, cover, &tex, 10);
+            } else {
+                fade(
+                    p,
+                    cover.shrink(2.),
+                    ui.visuals().hyperlink_color.gamma_multiply(0.25),
+                    Color32::TRANSPARENT,
+                    false,
                 );
-                if let Some(t) =
-                    self.art
-                        .load(ui.ctx(), "w300", ep.and_then(|v| v.still_path.as_deref()))
-                {
-                    picture(p, thumb, &t, 6)
-                } else {
-                    p.rect_filled(thumb, 6, TILE);
-                    p.text(
-                        thumb.center(),
-                        Align2::CENTER_CENTER,
-                        v.name.ep.map_or_else(|| "—".into(), |e| format!("{e:02}")),
-                        FontId::proportional(23.),
-                        SOFT,
-                    );
-                }
-                if let Some(pos) = pos {
-                    progress(
-                        p,
-                        thumb,
-                        if watched {
-                            1.
-                        } else {
-                            (pos.position_secs / pos.duration_secs.max(1.)) as f32
-                        },
-                    );
-                }
-                let line = |y: f32| {
-                    Rect::from_min_size(
-                        pos2(thumb.right() + 14., r.top() + y),
-                        vec2((width - thumb.width() - 145.).max(30.), 22.),
-                    )
-                };
-                label_at(
-                    ui,
-                    line(12.),
-                    &format!(
-                        "{}{}",
-                        label,
-                        if watched {
-                            "  •  Watched"
-                        } else if resume > 0. {
-                            "  •  In progress"
-                        } else {
-                            ""
-                        }
-                    ),
-                    13.,
-                    LIT,
-                );
-                label_at(ui, line(37.), text, 16., WHITE);
-                label_at(
-                    ui,
-                    line(64.),
-                    ep.map(|e| e.overview.as_str())
-                        .filter(|s| !s.is_empty())
-                        .unwrap_or(&fname),
-                    13.,
+                p.text(
+                    cover.center(),
+                    Align2::CENTER_CENTER,
+                    &label,
+                    bold(23.),
                     SOFT,
                 );
-                let mut action = ui.new_child(
-                    UiBuilder::new()
-                        .max_rect(Rect::from_min_size(
-                            r.right_top() + vec2(-102., 9.),
-                            vec2(94., 88.),
-                        ))
-                        .layout(Layout::top_down(Align::Center)),
+            }
+            if t > 0. || !v.available {
+                p.rect_filled(
+                    cover,
+                    10,
+                    Color32::from_black_alpha(if v.available { (t * 130.) as u8 } else { 180 }),
                 );
-                if action
-                    .add_enabled(
-                        v.available,
-                        Button::new(if !v.available {
-                            "Offline"
-                        } else if resume > 0. {
-                            "Resume"
+            }
+            if !v.available {
+                p.text(
+                    cover.center(),
+                    Align2::CENTER_CENTER,
+                    "Offline",
+                    bold(15.),
+                    WHITE,
+                );
+            } else if t > 0. {
+                glyph(
+                    p,
+                    cover.center(),
+                    icon::CIRCLE_PLAY,
+                    35.,
+                    WHITE.gamma_multiply(t),
+                );
+            }
+            if watched {
+                p.circle_filled(cover.right_top() + vec2(-21., 20.), 12., INK);
+                glyph(
+                    p,
+                    cover.right_top() + vec2(-21., 20.),
+                    icon::CHECK,
+                    16.,
+                    WHITE,
+                );
+            }
+            if let Some(pos) = pos {
+                let mut bar = cover.shrink2(vec2(8., 6.));
+                bar.min.y = bar.max.y - 4.;
+                p.rect_filled(bar, 2, Color32::from_black_alpha(185));
+                bar.max.x = bar.min.x
+                    + bar.width()
+                        * if watched {
+                            1.
                         } else {
-                            "Play"
-                        }),
-                    )
+                            (resume / pos.duration_secs.max(1.)).clamp(0., 1.) as f32
+                        };
+                p.rect_filled(bar, 2, ui.visuals().hyperlink_color);
+            }
+            let title =
+                Rect::from_min_size(cover.left_bottom() + vec2(0., 7.), vec2(cw - 38., 22.));
+            label_at(ui, title, text, 14., WHITE);
+            let duration = ep
+                .and_then(|e| e.runtime_mins)
+                .map(|n| format!("  ·  {n} min"))
+                .unwrap_or_default();
+            let status = if !v.available {
+                "  ·  Offline".to_owned()
+            } else if watched {
+                "  ·  Watched".to_owned()
+            } else if resume > 0. {
+                format!("  ·  {}", clock(resume))
+            } else {
+                String::new()
+            };
+            label_at(
+                ui,
+                title.translate(vec2(0., 22.)),
+                &format!("{label}{duration}{status}"),
+                12.,
+                SOFT,
+            );
+            let mut menu = ui.new_child(UiBuilder::new().id_salt(("map", i)).max_rect(
+                Rect::from_min_size(cover.right_bottom() + vec2(-34., 6.), vec2(34., 40.)),
+            ));
+            if tool(&mut menu, icon::ELLIPSIS, "Map episode", 32.).clicked() {
+                self.map = Some((fp.clone(), self.season.unwrap_or(1), v.name.ep.unwrap_or(1)));
+            }
+            let hit = hit.on_hover_text(
+                ep.map_or_else(|| fname.to_string(), |e| format!("{text}\n{}", e.overview)),
+            );
+            if v.available
+                && hit
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
                     .clicked()
-                    || v.available && b.clicked()
-                {
-                    self.start(g, fp, resume);
-                }
-                if action.small_button("Map").clicked() {
-                    self.map = Some((fp.clone(), self.season.unwrap_or(1), v.name.ep.unwrap_or(1)));
-                }
-                b.on_hover_text(if let Some(ep) = ep {
-                    format!("{}\n{}", ep.overview, v.item.file_path)
-                } else {
-                    v.item.file_path.clone()
-                });
+            {
+                self.start(g, fp, resume);
             }
-            if let Some((id, mut sn, mut en)) = self.map.clone().filter(|(id, _, _)| id == fp) {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label("Season");
-                    ui.add(egui::DragValue::new(&mut sn).range(0..=999));
-                    ui.label("Episode");
-                    ui.add(egui::DragValue::new(&mut en).range(1..=9999));
-                    self.map = Some((id, sn, en));
-                    if ui.button("Save mapping").clicked()
-                        && self
-                            .db
-                            .set_kv(&format!("episode/{fp}"), &format!("[{sn},{en}]"))
-                            .is_ok()
-                    {
-                        self.season = Some(sn);
-                        self.map = None;
-                        self.refresh();
+        }
+        if let Some((fp, mut sn, mut en)) = self.map.clone() {
+            egui::Window::new("Map episode")
+                .collapsible(false)
+                .resizable(false)
+                .anchor(Align2::CENTER_CENTER, vec2(0., 0.))
+                .show(ui.ctx(), |ui| {
+                    if let Some(file) = g.files.iter().find(|v| v.item.fingerprint == fp) {
+                        small(
+                            ui,
+                            Path::new(&file.item.file_path)
+                                .file_name()
+                                .unwrap_or_default()
+                                .to_string_lossy(),
+                        );
                     }
-                    if ui.button("Cancel").clicked() {
-                        self.map = None;
-                    }
+                    ui.horizontal(|ui| {
+                        ui.label("Season");
+                        ui.add(egui::DragValue::new(&mut sn).range(0..=999));
+                        ui.label("Episode");
+                        ui.add(egui::DragValue::new(&mut en).range(1..=9999));
+                    });
+                    self.map = Some((fp.clone(), sn, en));
+                    ui.horizontal(|ui| {
+                        if primary(ui, "Save mapping").clicked()
+                            && self
+                                .db
+                                .set_kv(&format!("episode/{fp}"), &format!("[{sn},{en}]"))
+                                .is_ok()
+                        {
+                            self.season = Some(sn);
+                            self.map = None;
+                            self.refresh();
+                        }
+                        if ui.button("Cancel").clicked() {
+                            self.map = None;
+                        }
+                    });
                 });
-            }
         }
     }
 }
@@ -1294,6 +1149,7 @@ mod layout_tests {
             |_| {},
         )
         .unwrap();
+        app.shelves.dirty = true;
         app.groups = valor_library::catalog::groups(&app.db, &app.roots)
             .unwrap()
             .into_iter()
@@ -1304,7 +1160,8 @@ mod layout_tests {
         let mut frame = eframe::Frame::_new_kittest();
         for (w, h, scale) in [(680., 475., 1.), (1100., 720., 1.5), (900., 540., 2.)] {
             ctx.set_pixels_per_point(scale);
-            for page in [0, 1, 2, 3, 4, 5, 6, 7] {
+            for page in 0_usize..13 {
+                app.settings_tab = page.saturating_sub(7);
                 app.page = page.min(6);
                 app.detail = None;
                 if page == 7 {
@@ -1336,10 +1193,13 @@ mod layout_tests {
         app.db
             .set_kv("roots", &serde_json::to_string(&app.roots).unwrap())
             .unwrap();
+        app.prefs.interval = 15;
+        app.save_prefs(&ctx);
         app.on_exit(None);
         drop(app);
         let mut reopened = ValorShellApp::new_at(ctx, tmp.path().to_owned(), false).unwrap();
         assert_eq!(reopened.roots[2], root);
+        assert_eq!(reopened.prefs.interval, 15);
         let groups = valor_library::catalog::groups(&reopened.db, &reopened.roots).unwrap();
         let (video, position) = reopened.latest(&groups[0]).unwrap();
         assert_eq!(video.item.fingerprint, fp);

@@ -8,3 +8,5 @@ Objective: cinematic library first, then a low-distraction player, measured rend
 - A complete · UI tokens and custom typography, icon glyphs, gradients, focus and action controls in valor-ui. Bundled licensed Be Vietnam Pro and Lucide. Formatting checked, compilation deferred to Windows. Next B shell, identity, carousel and shelves.
 
 - B · Lunar 2 branding, logo, installer identity with existing path, native chrome, compact rail, real backdrop hero and visible horizontal shelves in shell_app/home.rs. fmt and locked metadata pass. Windows build pending. Next C replace category grid, details and settings, extend cached metadata.
+
+- C · shell_app.rs and settings.rs now use a visible-range poster grid, search, season tabs, episode tiles and preference sections. metadata.rs requests credits and logos with details. Added v1 cache decoding and preference restart tests, expanded layout coverage. Scanner unchanged. GitHub reports public origin, retain existing visibility. Next D connect overlay and mpv settings.
