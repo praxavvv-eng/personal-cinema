@@ -41,24 +41,25 @@ pub struct ScanProgress {
 
 pub fn is_media_file(path: &Path) -> bool {
     if let Some(ext) = path.extension().and_then(|s| s.to_str()) {
-        MEDIA_EXTENSIONS.contains(&ext.to_lowercase().as_str())
+        {
+            let name = path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_lowercase();
+            !name.starts_with(['.', '~'])
+                && ![".part.", ".tmp.", ".crdownload.", ".download.", ".sample."]
+                    .iter()
+                    .any(|s| name.contains(s))
+                && MEDIA_EXTENSIONS.contains(&ext.to_lowercase().as_str())
+        }
     } else {
         false
     }
 }
 
 fn stable_video(path: &Path, meta: &fs::Metadata) -> bool {
-    let name = path
-        .file_name()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .to_lowercase();
-    if meta.len() == 0
-        || name.starts_with(['.', '~'])
-        || [".part.", ".tmp.", ".crdownload.", ".download.", ".sample."]
-            .iter()
-            .any(|s| name.contains(s))
-    {
+    if meta.len() == 0 {
         return false;
     }
     if [".aria2", ".part", ".crdownload"]

@@ -315,7 +315,19 @@ fn resolve(
             return Err("Enter a title to search.");
         }
         let encoded: String = url::form_urlencoded::byte_serialize(title.as_bytes()).collect();
-        let lookup = format!("search/{kind}?query={encoded}");
+        let mut lookup = format!("search/{kind}?query={encoded}");
+        if query.is_none() {
+            if let Some(y) = g.year {
+                lookup.push_str(&format!(
+                    "&{}={y}",
+                    if tv {
+                        "first_air_date_year"
+                    } else {
+                        "primary_release_year"
+                    }
+                ));
+            }
+        }
         let old = db
             .get_series_metadata_cache(&lookup)
             .ok()
@@ -339,14 +351,25 @@ fn resolve(
     if known != Some(id) {
         db.set_kv(&format!("id/{key}"), &id.to_string())
             .map_err(|_| "Could not save match.")?;
-        db.set_tmdb_matches(&fps, id)
-            .map_err(|_| "Could not save match.")?;
     }
+    let mut changed_files = Vec::new();
     if tv {
         for fp in &fps {
             let link = format!("series-file/{fp}");
             if db.get_kv(&link).ok().flatten().as_deref() != Some(&id.to_string()) {
-                let _ = db.set_kv(&link, &id.to_string());
+                changed_files.push(fp.clone());
+            }
+        }
+    }
+    if known != Some(id) {
+        changed_files = fps;
+    }
+    if !changed_files.is_empty() {
+        db.set_tmdb_matches(&changed_files, id)
+            .map_err(|_| "Could not save match.")?;
+        if tv {
+            for fp in changed_files {
+                let _ = db.set_kv(&format!("series-file/{fp}"), &id.to_string());
             }
         }
     }
@@ -392,7 +415,7 @@ pub fn worker(db: Arc<Database>, ctx: egui::Context) -> (Sender<Request>, Receiv
     std::thread::spawn(move || {
         let mut client = Client {
             agent: http(),
-            token: crate::credentials::read(),
+            token: String::new(),
             delay: Instant::now(),
         };
         let mut pending = Vec::new();
@@ -547,4 +570,88 @@ mod tests {
         assert!(resolve(&db, &group, None, None, true, |_| Err("offline")).is_err());
         assert_eq!(cached(&db, &group.key).unwrap().0.tmdb_id, 9);
     }
+}
+
+#[test]
+fn sticky_folder_matches_once_across_new_seasons_and_remaps() {
+    use valor_library::{
+        catalog::{groups, Roots},
+        scanner::scan_directory,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("K-Dramas");
+    let show = root.join("Our Sticky Love");
+    std::fs::create_dir_all(&show).unwrap();
+    let db = Database::open(dir.path().join("library.sqlite")).unwrap();
+    let mut roots = Roots::default();
+    roots[2] = root.clone();
+    let add = |path: PathBuf, index: u8| {
+        std::fs::write(&path, vec![index; 512]).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - Duration::from_secs(6))
+            .unwrap();
+    };
+    let scan = || {
+        scan_directory(&root, &db, Default::default(), Default::default(), |_| {}).unwrap();
+        let data = groups(&db, &roots).unwrap();
+        assert_eq!(data.len(), 1);
+        data[0].clone()
+    };
+    for i in 1..=3 {
+        add(show.join(format!("EP{i}.mkv")), i);
+    }
+    let g = scan();
+    assert_eq!(g.files.len(), 3);
+    let mut queries = Vec::new();
+    let result=resolve(&db,&g,None,None,false,|url|{
+ queries.push(url.to_owned());
+ Ok(match url{
+ "search/tv?query=Our+Sticky+Love"=>serde_json::json!({"results":[{"id":123,"name":"Our Sticky Love"}]}),
+ "tv/123"=>serde_json::json!({"id":123,"name":"Our Sticky Love","number_of_seasons":1,"seasons":[{"season_number":1,"episode_count":5}]}),
+ "tv/123/season/1"=>serde_json::json!({"episodes":[{"episode_number":1,"name":"Arrival","overview":"First meeting","still_path":"/first.jpg"}]}),
+ _=>panic!("unexpected request {url}"),
+ })
+ }).unwrap();
+    let Update::Info(_, m) = result else {
+        panic!("expected match")
+    };
+    assert_eq!(m.episodes[&1][&1].title, "Arrival");
+    assert_eq!(queries.len(), 3);
+    add(show.join("EP4.mkv"), 4);
+    let g = scan();
+    assert_eq!(m.season(&g.files[3]), Some(1));
+    resolve(&db, &g, None, None, false, |_| {
+        panic!("new episode must reuse match")
+    })
+    .unwrap();
+    let telemetry = db.get_all_media_telemetry().unwrap();
+    assert!(g
+        .files
+        .iter()
+        .all(|v| telemetry[&v.item.fingerprint].tmdb_id == Some(123)));
+    let corrected = resolve(&db, &g, Some(456), None, false, |url| {
+        assert_eq!(url, "tv/456");
+        Ok(serde_json::json!({"id":456,"name":"Other version","number_of_seasons":2}))
+    })
+    .unwrap();
+    let Update::Info(_, m) = corrected else {
+        panic!("expected manual match")
+    };
+    assert_eq!(m.season(&g.files[0]), None);
+    let telemetry = db.get_all_media_telemetry().unwrap();
+    assert!(g
+        .files
+        .iter()
+        .all(|v| telemetry[&v.item.fingerprint].tmdb_id == Some(456)));
+    db.set_kv(&format!("episode/{}", g.files[1].item.fingerprint), "[2,3]")
+        .unwrap();
+    let g = scan();
+    resolve(&db, &g, None, None, false, |url| {
+        assert_eq!(url, "tv/456/season/2");
+        Ok(serde_json::json!({"episodes":[]}))
+    })
+    .unwrap();
 }

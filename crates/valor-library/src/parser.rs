@@ -1219,10 +1219,11 @@ pub struct LocalName {
     pub ep: Option<u32>,
     pub end: Option<u32>,
 }
-static FOLDER: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)^(?:season|s)?[ ._-]*(\d{1,2})(?:\b.*)?$").unwrap());
+static FOLDER: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)^(?:season|s)?[ ._-]*(\d{1,2})(?:[ ._-]*(?:\[[^\]]+\]|\([^)]+\)))?$").unwrap()
+});
 static EP: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?ix)(?:^|[ ._-])(?:(?:s(\d{1,2})[ ._-]*e|(\d{1,2})x)|(?:episode|ep|e)[ ._-]*)(\d{1,4})(?:[ ]*(?:-e?|e)(\d{1,4}))?(?:v\d+)?(?:$|[ ._()\[\]-])").unwrap()
+    Regex::new(r"(?i)(?:^|[ ._-])(?:(?:s(\d{1,2})[ ._-]*e|(\d{1,2})x)|(?:episode|ep|e)[ ._-]*)(\d{1,4})(?:[ ]*(?:-e?|e)(\d{1,4}))?(?:v\d+)?(?:$|[ ._()\[\]-])").unwrap()
 });
 static NUM: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)^(?:\[[^]]+\]\s*)?(\d{1,4})(?:-(\d{1,4}))?(?:v\d+)?(?:$|[ ._()\[\]-])")
@@ -1257,13 +1258,13 @@ pub fn local_name(root: &Path, path: &Path, cat: usize, fp: &str) -> LocalName {
         };
     }
     let mut season = None;
-    if parent != root {
+    if parent != root && parent.parent() != Some(root) {
         if folder.eq_ignore_ascii_case("specials") || folder.eq_ignore_ascii_case("special") {
             season = Some(0)
         } else if let Some(m) = FOLDER.captures(&folder) {
             season = m[1].parse().ok()
         }
-        if season.is_some() && parent.parent() != Some(root) {
+        if season.is_some() {
             parent = parent.parent().unwrap_or(root);
             folder = parent
                 .file_name()

@@ -5,7 +5,6 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-valor-core = { path = "../valor-core" }
 crossbeam-channel = "0.5"
 libmpv2 = "=7.0.1"
 libmpv2-sys = "=4.0.1"

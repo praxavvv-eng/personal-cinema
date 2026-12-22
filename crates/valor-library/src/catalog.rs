@@ -40,16 +40,20 @@ pub fn groups(db: &Database, roots: &Roots) -> Result<Vec<Group>, String> {
     let mut all = BTreeMap::<String, Group>::new();
     let mut items = db.get_all_items().map_err(|e| e.to_string())?;
     items.retain(|v| !v.is_missing);
-    items.sort_by_cached_key(|item| !Path::new(&item.file_path).is_file());
+    let mut items: Vec<_> = items
+        .into_iter()
+        .filter_map(|item| {
+            let path = Path::new(&item.file_path);
+            let cat = roots
+                .iter()
+                .position(|root| !root.as_os_str().is_empty() && path_is_within(path, root))?;
+            Some((cat, path.is_file(), item))
+        })
+        .collect();
+    items.sort_by_key(|(_, available, _)| !*available);
     let mut seen = HashSet::new();
-    for item in items {
+    for (cat, available, item) in items {
         let path = Path::new(&item.file_path);
-        let Some(cat) = roots
-            .iter()
-            .position(|root| !root.as_os_str().is_empty() && path_is_within(path, root))
-        else {
-            continue;
-        };
         if !seen.insert(item.fingerprint.clone()) {
             continue;
         }
@@ -75,7 +79,7 @@ pub fn groups(db: &Database, roots: &Roots) -> Result<Vec<Group>, String> {
             added: 0,
         });
         group.added = group.added.max(item.created_at.timestamp_millis());
-        let available = path.is_file();
+
         group.files.push(Video {
             item,
             name,

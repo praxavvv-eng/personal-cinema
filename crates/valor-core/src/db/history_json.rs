@@ -38,19 +38,7 @@ impl Database {
     }
 
     fn write_history_json(&self, path: &Path) -> Result<(), Box<dyn std::error::Error>> {
-        let mut sessions = self.get_watch_sessions(i64::MAX as usize)?;
-        for session in &mut sessions {
-            let fp = &session.fingerprint;
-            if crate::network_history::is_network(fp)
-                && fp.contains("://")
-                && !crate::network_history::reusable(fp)
-            {
-                // Old session IDs and titles could also contain signed links.
-                session.id = format!("session_{}", blake3::hash(session.id.as_bytes()));
-                session.fingerprint = crate::network_history::key(fp);
-                session.item_title = "Temporary stream".into();
-            }
-        }
+        let sessions = self.get_watch_sessions(i64::MAX as usize)?;
         let mut tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap_or(Path::new(".")))?;
         {
             let mut writer = BufWriter::new(tmp.as_file_mut());

@@ -280,11 +280,6 @@ impl LruTextureCache {
         self.get_or_request(ctx, fingerprint, Some(&pb))
     }
 
-    pub(crate) fn pending(&self) -> bool {
-        let state = self.loader.state.lock();
-        !state.queue.is_empty() || !state.in_flight.is_empty()
-    }
-
     pub fn loaded_gpu_count(&self) -> usize {
         self.gpu_textures.len()
     }
@@ -297,7 +292,7 @@ impl LruTextureCache {
 fn decode_disk_thumbnail(path: &std::path::Path) -> Option<ColorImage> {
     let meta = std::fs::metadata(path).ok()?;
     let len = meta.len();
-    if len == 6146 || len == 6479 || len == 14276 || len < 1200 {
+    if len == 0 || len > 5_000_000 {
         return None;
     }
     let img = image::ImageReader::open(path)

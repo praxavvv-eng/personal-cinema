@@ -444,6 +444,9 @@ impl ValorShellApp {
             .ok_or("Local AppData unavailable")?
             .data_local_dir()
             .join("Personal Cinema");
+        Self::new_at(ctx, base, true)
+    }
+    fn new_at(ctx: egui::Context, base: PathBuf, native: bool) -> ResultApp<Self> {
         std::fs::create_dir_all(&base)?;
         let db = Arc::new(Database::open(base.join("cinema.sqlite3"))?);
         let roots: Roots = db
@@ -453,7 +456,9 @@ impl ValorShellApp {
         let positions = db.get_all_playback_positions()?;
         let repaint = ctx.clone();
         let worker = Worker::spawn(db.clone(), move || repaint.request_repaint());
-        let _ = worker.tx.send(roots.clone());
+        if native {
+            let _ = worker.tx.send(roots.clone());
+        }
         let (send, receive) = metadata::worker(db.clone(), ctx.clone());
         let dir = base.join("Art");
         let (tx, rx) = metadata::artwork(dir.clone(), ctx.clone());
@@ -468,9 +473,11 @@ impl ValorShellApp {
         };
         let repaint = ctx.clone();
         let player = PlayerService::with_frame_notifications(move || repaint.request_repaint());
-        let render_error = Arc::new(parking_lot::Mutex::new(
-            player.ensure_render_context().err(),
-        ));
+        let render_error = Arc::new(parking_lot::Mutex::new(if native {
+            player.ensure_render_context().err()
+        } else {
+            None
+        }));
         Ok(Self {
             db,
             worker,
@@ -481,7 +488,11 @@ impl ValorShellApp {
             detail: None,
             season: None,
             query: String::new(),
-            token: credentials::read(),
+            token: if native {
+                credentials::read()
+            } else {
+                String::new()
+            },
             note: String::new(),
             issues: Default::default(),
             meta: Default::default(),
@@ -1257,5 +1268,68 @@ impl ValorShellApp {
                 });
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod layout_tests {
+    use super::*;
+    use eframe::App;
+    #[test]
+    fn library_detail_settings_resize_and_dpi() {
+        let ctx = egui::Context::default();
+        configure(&ctx);
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = ValorShellApp::new_at(ctx.clone(), tmp.path().to_owned(), false).unwrap();
+        let root = tmp.path().join("Shows");
+        let folder = root.join("Our Sticky Love").join("Season 1");
+        std::fs::create_dir_all(&folder).unwrap();
+        for n in 1..=3 {
+            let p = folder.join(format!("EP{n}.mkv"));
+            std::fs::write(&p, vec![n; 256]).unwrap();
+            std::fs::File::options()
+                .write(true)
+                .open(&p)
+                .unwrap()
+                .set_modified(std::time::SystemTime::now() - Duration::from_secs(12))
+                .unwrap();
+        }
+        app.roots[2] = root.clone();
+        valor_library::scanner::scan_directory(
+            &root,
+            &app.db,
+            Default::default(),
+            Default::default(),
+            |_| {},
+        )
+        .unwrap();
+        app.groups = valor_library::catalog::groups(&app.db, &app.roots)
+            .unwrap()
+            .into_iter()
+            .map(Arc::new)
+            .collect();
+        assert_eq!(app.groups.len(), 1);
+        assert_eq!(app.groups[0].files.len(), 3);
+        let mut frame = eframe::Frame::_new_kittest();
+        for (w, h, scale) in [(680., 475., 1.), (1100., 720., 1.5), (900., 540., 2.)] {
+            ctx.set_pixels_per_point(scale);
+            for page in [0, 1, 2, 3, 4, 5, 6, 7] {
+                app.page = page.min(6);
+                app.detail = None;
+                if page == 7 {
+                    app.page = 4;
+                    app.open(&app.groups[0].clone());
+                }
+                let input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(pos2(0., 0.), vec2(w, h))),
+                    ..Default::default()
+                };
+                let out = ctx.run_ui(input, |ui| app.ui(ui, &mut frame));
+                let primitives = ctx.tessellate(out.shapes, out.pixels_per_point);
+                assert!(!primitives.is_empty());
+                assert!(primitives.iter().all(|p| p.clip_rect.is_finite()));
+            }
+        }
+        app.on_exit(None);
     }
 }

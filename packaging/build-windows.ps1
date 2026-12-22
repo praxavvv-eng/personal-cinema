@@ -13,7 +13,7 @@ Build sources and scripts are at https://github.com/zhongfly/mpv-winbuild and ht
 This package is for private use. Check the bundled components' source and redistribution requirements before distributing a copy.
 "@ | Set-Content $notices
 Get-Content -Raw assets/Inter-OFL.txt,assets/mpv-copyright.txt,assets/GPL-3.txt | Add-Content $notices
-$meta = cargo metadata --locked --format-version 1 --filter-platform x86_64-pc-windows-msvc | ConvertFrom-Json
+$meta = cargo metadata --locked --format-version 1 --filter-platform x86_64-pc-windows-msvc | ConvertFrom-Json -AsHashtable
 if ($LASTEXITCODE -ne 0) {throw 'Cannot get component list'}
 foreach ($pkg in $meta.packages | Sort-Object name,version) {
     if (!$pkg.source) { continue }
