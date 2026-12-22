@@ -29,3 +29,7 @@ Objective: cinematic library first, then a low-distraction player, measured rend
 - F · playback.rs centers transport between independent volume and options groups, puts timestamps on the timeline, adds four anchored menus, readable track names, checkmarks and larger hit areas. Added track label regression test and updated README. Next validate latest CI and actual playback including fullscreen on laptop.
 
 - F · Removed poster hover borders, title and episode tooltip boxes, duplicate About and adjacent season pill. Reflowed the full synopsis under the title. Gave single seasons a separate right-aligned count and multi-season shows underlined tabs. Expanded layout tests to laptop sizes. e7529ec Windows job passed, superseded before download. Next CI and combined visual retest.
+
+- F · Home swipe screenshot showed the native horizontal scrollbar across the row. Set all Home shelves to AlwaysHidden; scrolling, chevrons and per-title progress remain separate. Next verify 3bb38d3 playback before combining any more fixes and rebuilding.
+
+- F · 3bb38d3 passed Windows run 51098665611 (37 workspace + 1 media). Added a rendered scroll regression test for 210 px offset with no thumb, isolated to horizontal Home shelves. Next run combined verification, physical fullscreen and menu retest, then release.

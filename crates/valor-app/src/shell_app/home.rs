@@ -627,32 +627,57 @@ impl ValorShellApp {
                 }
             });
             let height = width * 0.565 + 55.;
-            ScrollArea::horizontal()
-                .id_salt(("shelf", i))
-                .max_height(height)
-                .auto_shrink([false, false])
-                .show_viewport(ui, |ui, v| {
-                    ui.set_min_size(vec2(2. * pad + (width + 14.) * length as f32 - 14., height));
-                    if step != 0. {
-                        ui.scroll_with_delta(vec2(step * (width + 14.) * columns.floor(), 0.))
-                    }
-                    let start = ((v.left() - pad) / (width + 14.)).floor().max(0.) as usize;
-                    let end = ((v.right() - pad) / (width + 14.)).ceil() as usize;
-                    for j in start..end.min(length) {
-                        let g = self.shelves.rows[i][j].clone();
-                        let mut card = ui.new_child(
-                            UiBuilder::new()
-                                .id_salt((i, j))
-                                .max_rect(Rect::from_min_size(
-                                    ui.max_rect().min + vec2(pad + j as f32 * (width + 14.), 0.),
-                                    vec2(width, height),
-                                ))
-                                .layout(Layout::top_down(Align::Min)),
-                        );
-                        self.card(&mut card, &g, width, false, i == 0);
-                    }
-                });
+            shelf_scroll(i, height).show_viewport(ui, |ui, v| {
+                ui.set_min_size(vec2(2. * pad + (width + 14.) * length as f32 - 14., height));
+                if step != 0. {
+                    ui.scroll_with_delta(vec2(step * (width + 14.) * columns.floor(), 0.))
+                }
+                let start = ((v.left() - pad) / (width + 14.)).floor().max(0.) as usize;
+                let end = ((v.right() - pad) / (width + 14.)).ceil() as usize;
+                for j in start..end.min(length) {
+                    let g = self.shelves.rows[i][j].clone();
+                    let mut card = ui.new_child(
+                        UiBuilder::new()
+                            .id_salt((i, j))
+                            .max_rect(Rect::from_min_size(
+                                ui.max_rect().min + vec2(pad + j as f32 * (width + 14.), 0.),
+                                vec2(width, height),
+                            ))
+                            .layout(Layout::top_down(Align::Min)),
+                    );
+                    self.card(&mut card, &g, width, false, i == 0);
+                }
+            });
             ui.add_space(14.);
         }
+    }
+}
+
+fn shelf_scroll(i: usize, height: f32) -> ScrollArea {
+    ScrollArea::horizontal()
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+        .id_salt(("shelf", i))
+        .max_height(height)
+        .auto_shrink([false, false])
+}
+
+#[test]
+fn horizontal_shelf_preserves_swipe_offset_without_a_scrollbar() {
+    let ctx = egui::Context::default();
+    for _ in 0..3 {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0., 0.), vec2(680., 475.))),
+            ..Default::default()
+        };
+        let output = ctx.run_ui(input, |ui| {
+            let shelf = shelf_scroll(1, 180.)
+                .horizontal_scroll_offset(210.)
+                .show_viewport(ui, |ui, _| {
+                    ui.set_min_size(vec2(1600., 180.));
+                });
+            assert!((shelf.state.clamped_offset().x - 210.).abs() < 1.);
+        });
+        // An empty shelf viewport must never paint a scroll track or thumb.
+        assert!(!output.shapes.iter().any(|s| matches!(&s.shape,egui::Shape::Rect(rect) if rect.rect.width()>80. && rect.rect.height()<20.)));
     }
 }
