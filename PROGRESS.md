@@ -27,3 +27,5 @@ Objective: cinematic library first, then a low-distraction player, measured rend
 - F follow-up · User reported cramped transport icons, poor spacing and basic popups after testing 663caee. e7529ec build in progress. Next split controls into volume, centered transport and right-hand options, redesign all player popups and validate on Windows before release.
 
 - F · playback.rs centers transport between independent volume and options groups, puts timestamps on the timeline, adds four anchored menus, readable track names, checkmarks and larger hit areas. Added track label regression test and updated README. Next validate latest CI and actual playback including fullscreen on laptop.
+
+- F · Removed poster hover borders, title and episode tooltip boxes, duplicate About and adjacent season pill. Reflowed the full synopsis under the title. Gave single seasons a separate right-aligned count and multi-season shows underlined tabs. Expanded layout tests to laptop sizes. e7529ec Windows job passed, superseded before download. Next CI and combined visual retest.

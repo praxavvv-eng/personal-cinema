@@ -43,6 +43,9 @@ pub fn apply(ctx: &Context, a: Color32) {
     let mut v = Visuals::dark();
     v.panel_fill = INK;
     v.window_fill = PANEL;
+    v.window_corner_radius = 14.into();
+    v.menu_corner_radius = 12.into();
+    v.window_stroke = Stroke::new(1., Color32::from_white_alpha(26));
     v.extreme_bg_color = TILE;
     v.override_text_color = Some(WHITE);
     v.selection.bg_fill = a.gamma_multiply(0.55);

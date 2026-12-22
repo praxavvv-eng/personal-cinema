@@ -789,7 +789,7 @@ impl ValorShellApp {
         }
         let n = list.len();
         let w = ui.available_width();
-        let cols = (w / 185.).floor().max(2.) as usize;
+        let cols = ((w + 18.) / 208.).floor().max(2.) as usize;
         let cw = ((w + 18.) / cols as f32 - 18.).floor();
         let rh = cw * 1.48 + 71.;
         let (all, _) =
@@ -896,7 +896,7 @@ impl ValorShellApp {
         Frame::new()
             .inner_margin(egui::Margin::symmetric(pad as i8, 0))
             .show(ui, |ui| {
-                if g.cat == 0 {
+                if g.cat == 0 && self.match_open {
                     small(
                         ui,
                         Path::new(&g.files[0].item.file_path)
@@ -976,28 +976,26 @@ impl ValorShellApp {
                 if g.cat != 0 {
                     self.episodes(ui, g, &info);
                 }
-                ui.add_space(18.);
-                ui.horizontal_top(|ui| {
-                    if let Some(poster) = self.art.load(ui.ctx(), "w342", info.poster.as_deref()) {
-                        let (r, _) = ui.allocate_exact_size(vec2(110., 165.), Sense::hover());
-                        picture(ui.painter(), r, &poster, 9);
-                        ui.add_space(10.);
-                    }
-                    ui.vertical(|ui| {
-                        ui.label(RichText::new("About").font(bold(19.)));
-                        if !info.overview.is_empty() {
-                            ui.label(&info.overview);
-                        }
-                        if let Some(minutes) = info.runtime {
-                            small(ui, format!("{} min", minutes));
-                        }
-                        if !info.cast.is_empty() {
+                let poster = if g.cat == 0 && !info.cast.is_empty() {
+                    self.art.load(ui.ctx(), "w342", info.poster.as_deref())
+                } else {
+                    None
+                };
+                if !info.cast.is_empty() {
+                    ui.add_space(12.);
+                    ui.horizontal_top(|ui| {
+                        if let Some(t) = poster {
+                            let (rect, _) = ui.allocate_exact_size(vec2(96., 144.), Sense::hover());
+                            picture(ui.painter(), rect, &t, 10);
                             ui.add_space(8.);
-                            ui.label(RichText::new("Cast").font(medium(15.)));
-                            small(ui, info.cast.join("    /    "));
                         }
+                        ui.vertical(|ui| {
+                            ui.label(RichText::new("Cast").font(bold(18.)));
+                            small(ui, info.cast.join("    ·    "));
+                        });
                     });
-                });
+                }
+                ui.add_space(24.);
             });
     }
     fn episodes(&mut self, ui: &mut Ui, g: &Arc<Group>, info: &TmdbSeriesInfo) {
@@ -1012,17 +1010,72 @@ impl ValorShellApp {
                 .find(|s| s.is_some_and(|n| n > 0))
                 .unwrap_or(seasons[0])
         }
-        ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("Episodes").font(bold(20.)));
-            for s in seasons {
-                let label = match s {
-                    Some(0) => "Specials".into(),
-                    Some(n) => format!("Season {n}"),
-                    None => "Unassigned".into(),
-                };
-                ui.selectable_value(&mut self.season, s, label);
-            }
-        });
+        let name = |s| match s {
+            Some(0) => "Specials".to_owned(),
+            Some(n) => format!("Season {n}"),
+            None => "Unassigned".to_owned(),
+        };
+        if seasons.len() == 1 {
+            let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 36.), Sense::hover());
+            ui.painter().text(
+                line.left_center(),
+                Align2::LEFT_CENTER,
+                name(self.season),
+                bold(21.),
+                WHITE,
+            );
+            let count = g.files.len();
+            let noun = if count == 1 { "episode" } else { "episodes" };
+            ui.painter().text(
+                line.right_center(),
+                Align2::RIGHT_CENTER,
+                format!("{count} {noun}"),
+                medium(13.),
+                SOFT,
+            );
+        } else {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 18.;
+                for sn in seasons {
+                    let label = name(sn);
+                    let selected = self.season == sn;
+                    let font = medium(15.);
+                    let width = ui
+                        .painter()
+                        .layout_no_wrap(label.clone(), font.clone(), WHITE)
+                        .size()
+                        .x
+                        + 18.;
+                    let (tab, resp) = ui.allocate_exact_size(vec2(width, 42.), Sense::click());
+                    let hot = focus(ui, &resp, tab, 6);
+                    ui.painter().text(
+                        tab.center() - vec2(0., 3.),
+                        Align2::CENTER_CENTER,
+                        label,
+                        font,
+                        if selected {
+                            WHITE
+                        } else {
+                            SOFT.lerp_to_gamma(WHITE, hot)
+                        },
+                    );
+                    if selected {
+                        ui.painter().rect_filled(
+                            Rect::from_min_size(tab.left_bottom() - vec2(0., 3.), vec2(width, 3.)),
+                            2,
+                            ui.visuals().hyperlink_color,
+                        );
+                    }
+                    if resp
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .clicked()
+                    {
+                        self.season = sn;
+                    }
+                }
+            });
+        }
+        ui.add_space(6.);
         if self.season.is_none() {
             small(
                 ui,
@@ -1155,7 +1208,7 @@ impl ValorShellApp {
             } else if watched {
                 "  ·  Watched".to_owned()
             } else if resume > 0. {
-                format!("  ·  {}", clock(resume))
+                format!("  ·  {} watched", clock(resume))
             } else {
                 String::new()
             };
@@ -1172,9 +1225,6 @@ impl ValorShellApp {
             if tool(&mut menu, icon::ELLIPSIS, "Map episode", 32.).clicked() {
                 self.map = Some((fp.clone(), self.season.unwrap_or(1), v.name.ep.unwrap_or(1)));
             }
-            let hit = hit.on_hover_text(
-                ep.map_or_else(|| fname.to_string(), |e| format!("{text}\n{}", e.overview)),
-            );
             if v.available
                 && hit
                     .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -1266,7 +1316,14 @@ mod layout_tests {
         assert_eq!(app.groups.len(), 1);
         assert_eq!(app.groups[0].files.len(), 3);
         let mut frame = eframe::Frame::_new_kittest();
-        for (w, h, scale) in [(680., 475., 1.), (1100., 720., 1.5), (900., 540., 2.)] {
+        for (w, h, scale) in [
+            (680., 475., 1.),
+            (1100., 720., 1.5),
+            (900., 540., 2.),
+            (1366., 768., 1.),
+            (1920., 1080., 1.),
+            (1536., 864., 1.25),
+        ] {
             ctx.set_pixels_per_point(scale);
             for page in 0_usize..13 {
                 app.settings_tab = page.saturating_sub(7);

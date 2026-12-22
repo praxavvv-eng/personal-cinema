@@ -241,11 +241,25 @@ impl ValorShellApp {
         let pad = inset(ui);
         let h =
             (ui.ctx().content_rect().height() * if home { 0.575 } else { 0.59 }).clamp(334., 610.);
-        let (r, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
-        if !ui.is_rect_visible(r) {
+        let m = self.meta.get(&g.key).cloned().unwrap_or_default();
+        let width = (w * 0.49).clamp(352., 660.).min(w - 2. * pad);
+        // Details show the complete synopsis once, allowing long text to flow
+        // below the fade without shifting or stretching the artwork.
+        let extra = if home || m.overview.is_empty() {
+            0.
+        } else {
+            let text =
+                ui.painter()
+                    .layout(m.overview.clone(), FontId::proportional(14.), WHITE, width);
+            (text.size().y - if h < 400. { 54. } else { 70. })
+                .max(0.)
+                .ceil()
+        };
+        let (allocated, _) = ui.allocate_exact_size(vec2(w, h + extra), Sense::hover());
+        let r = Rect::from_min_size(allocated.min, vec2(w, h));
+        if !ui.is_rect_visible(allocated) {
             return r;
         }
-        let m = self.meta.get(&g.key).cloned().unwrap_or_default();
         let p = ui.painter().clone();
         let a = ui.visuals().hyperlink_color;
         let image = self.art.load(ui.ctx(), "w1280", m.backdrop.as_deref());
@@ -301,8 +315,7 @@ impl ValorShellApp {
             }
             small(&mut back, PAGES[self.page]);
         }
-        let width = (w * 0.49).clamp(352., 660.).min(w - 2. * pad);
-        let base = r.left_bottom() + vec2(pad, -if h < 400. { 78. } else { 92. });
+        let base = allocated.left_bottom() + vec2(pad, -if h < 400. { 78. } else { 92. });
         let actions = Rect::from_min_size(base, vec2(width, 45.));
         let mut row = ui.new_child(
             UiBuilder::new()
@@ -345,14 +358,18 @@ impl ValorShellApp {
         } else if tool(&mut row, icon::ELLIPSIS, "Match or refresh metadata", 38.).clicked() {
             self.match_open = !self.match_open;
         }
-        let line = base - vec2(0., if h < 400. { 86. } else { 102. });
+        let line = base - vec2(0., extra) - vec2(0., if h < 400. { 86. } else { 102. });
         let mut facts = vec![CATS[g.cat].to_owned(), year(g, &m)];
         if m.vote_average > 0. {
             facts.push(format!("{:.1} / 10", m.vote_average))
         }
         facts.extend(m.genres.iter().take(2).cloned());
-        if g.cat > 0 {
+        if g.cat > 0 && home {
             facts.push(format!("{} episodes", g.files.len()))
+        } else if g.cat == 0 {
+            if let Some(runtime) = m.runtime {
+                facts.insert(2, format!("{runtime} min"));
+            }
         }
         facts.retain(|s| !s.is_empty());
         label_at(
@@ -381,10 +398,14 @@ impl ValorShellApp {
         );
         summary.set_clip_rect(summary.max_rect().intersect(ui.clip_rect()));
         summary.label(
-            RichText::new(crop(
-                overview,
-                (width / 8.) as usize * if h < 400. { 2 } else { 3 },
-            ))
+            RichText::new(if home {
+                crop(
+                    overview,
+                    (width / 8.) as usize * if h < 400. { 2 } else { 3 },
+                )
+            } else {
+                overview.to_owned()
+            })
             .size(14.)
             .color(Color32::from_gray(217)),
         );
@@ -434,7 +455,7 @@ impl ValorShellApp {
             return;
         }
         let hot = focus(ui, &response, rect, 12);
-        let cover = Rect::from_min_size(rect.min, vec2(width, h));
+        let cover = Rect::from_min_size(rect.min, vec2(width, h)).translate(vec2(0., -2. * hot));
         let m = self.meta.get(&g.key).cloned().unwrap_or_default();
         let mut detail = caption(g, &m);
         let mut progress_info = None;
@@ -496,21 +517,15 @@ impl ValorShellApp {
                 SOFT,
             );
         }
-        if hot > 0. {
-            p.rect_filled(cover, 10, Color32::from_black_alpha((hot * 86.) as u8));
-            p.rect_stroke(
-                cover,
-                10,
-                Stroke::new(1.6, accent.gamma_multiply(hot)),
-                egui::StrokeKind::Inside,
-            );
+        if hot > 0. && watch {
+            p.rect_filled(cover, 10, Color32::from_black_alpha((hot * 65.) as u8));
             glyph(
                 p,
                 cover.center(),
-                if watch { icon::CIRCLE_PLAY } else { icon::INFO },
-                30.,
+                icon::CIRCLE_PLAY,
+                32.,
                 WHITE.gamma_multiply(hot),
-            )
+            );
         }
         if let Some((_, at, len)) = &progress_info {
             progress(p, cover.shrink2(vec2(7., 5.)), (*at / len.max(1.)) as f32);
@@ -531,7 +546,6 @@ impl ValorShellApp {
         );
         if response
             .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .on_hover_text(name(g, &m))
             .clicked()
         {
             if let Some((fp, at, _)) = progress_info.filter(|_| watch) {
