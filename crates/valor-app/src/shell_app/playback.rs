@@ -3,6 +3,7 @@ use super::*;
 #[derive(Default)]
 pub(super) struct Controls {
     last_motion: Option<Instant>,
+    click_due: Option<f64>,
     last_saved: Option<Instant>,
     held: Option<(Instant, f64, bool)>,
     drag: Option<f64>,
@@ -321,6 +322,7 @@ impl ValorShellApp {
         }
         if self.play.current != s.path {
             self.play.current = s.path.clone();
+            self.play.click_due = None;
             self.play.applied = false;
             self.play.drag = None;
             self.play.error = None;
@@ -401,10 +403,22 @@ impl ValorShellApp {
             center.max.y -= 105.;
         }
         let click = ui.interact(center, ui.scope_id().with("screen"), Sense::click());
+        // The first half of a double click must not pause the movie.
+        let now = ctx.input(|i| i.time);
         if click.double_clicked() {
-            self.full(&ctx)
+            self.play.click_due = None;
+            self.full(&ctx);
         } else if click.clicked() {
-            self.command(Cmd::Toggle { token })
+            self.play.click_due =
+                Some(now + ctx.options(|o| o.input_options.max_double_click_delay));
+        }
+        if let Some(due) = self.play.click_due {
+            if now >= due {
+                self.play.click_due = None;
+                self.command(Cmd::Toggle { token });
+            } else {
+                ctx.request_repaint_after(Duration::from_secs_f64(due - now));
+            }
         }
         if !show {
             ctx.set_cursor_icon(egui::CursorIcon::None);

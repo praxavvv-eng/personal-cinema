@@ -190,11 +190,9 @@ impl PlayerService {
             let _ = init.set_option("vd-lavc-film-grain", "yes");
             let _ = init.set_option("vd-lavc-dr", "yes");
             let _ = init.set_option("fbo-format", "rgba16f");
-            // One cache profile (applied again per-load in load_path for
-            // remote vs local). Init assumes the REMOTE profile; local
-            // files get the smaller window in load_path.
-            let _ = init.set_option("demuxer-max-bytes", "300MiB");
-            let _ = init.set_option("demuxer-max-back-bytes", "100MiB");
+            // Bound read-ahead even before the first file is open.
+            let _ = init.set_option("demuxer-max-bytes", "64MiB");
+            let _ = init.set_option("demuxer-max-back-bytes", "16MiB");
             let _ = init.set_option("scale", "spline36");
             let _ = init.set_option("dscale", "mitchell");
             let _ = init.set_option("scale-antiring", 0.7_f64);
@@ -252,19 +250,12 @@ impl PlayerService {
             let _ = init.set_option("stop-screensaver", "yes");
             let _ = init.set_option("video-sync", "audio");
             let _ = init.set_option("cache", "yes");
-            let _ = init.set_option("cache-secs", 120.0_f64);
+            let _ = init.set_option("cache-secs", 30.0_f64);
             let _ = init.set_option("cache-pause", "yes");
             let _ = init.set_option("cache-pause-initial", "yes");
-            let _ = init.set_option("cache-pause-wait", 0.5_f64);
-            // The rolling cache lives upstream. Avoid mpv's unbounded second copy.
+            let _ = init.set_option("cache-pause-wait", 0.1_f64);
             let _ = init.set_option("cache-on-disk", "no");
-            let _ = init.set_option("demuxer-readahead-secs", 30.0_f64);
-            // Cold Valor Share transcodes can take several seconds before
-            // the first byte arrives (ffmpeg startup + first segment).
-            // 20s aborted those opens with mpv error -13
-            // (MPV_ERROR_LOADING_FAILED) — "raw 13". 60s covers cold starts
-            // while still failing genuinely dead servers in good time.
-            let _ = init.set_option("network-timeout", 60.0_f64);
+            let _ = init.set_option("demuxer-readahead-secs", 20.0_f64);
             let _ = init.set_option("demuxer-seekable-cache", "yes");
             let _ = init.set_option("audio-buffer", 0.2_f64);
             let _ = init.set_option("hr-seek", "yes");
@@ -898,7 +889,10 @@ impl PlayerCore {
                         state: PlaybackState::Error,
                         path: Some(path.clone()),
                         title: Some(title),
-                        error_message: Some("That file or stream could not be found.".into()),
+                        error_message: Some(
+                            "The file is unavailable. Check the folder or reconnect the drive."
+                                .into(),
+                        ),
                         ..PlayerSnapshot::default()
                     };
                     let _ = self.event_tx.send(PlayerEvent::LoadFailed {
@@ -1807,7 +1801,6 @@ impl PlayerCore {
             return;
         }
         let friendly = friendly_load_error(mpv_code, detail);
-        let is_remote = is_remote_stream_path(&path);
         // Format/codec problems won't fix themselves; surface them at
         // once instead of burning retries (manual Retry still works).
         let retryable = is_retryable_load_error(mpv_code);
@@ -1816,20 +1809,9 @@ impl PlayerCore {
             self.retry_count = 0;
         }
         self.retry_path = Some(path.clone());
-        let max_retries: u8 = if !retryable {
-            0
-        } else if is_remote {
-            3
-        } else {
-            1
-        };
-        if self.retry_count < max_retries {
-            self.retry_count = self.retry_count.saturating_add(1);
-            let backoff_ms = match self.retry_count {
-                1 => 800u64,
-                2 => 2000,
-                _ => 4000,
-            };
+        if retryable && self.retry_count == 0 {
+            self.retry_count = 1;
+            let backoff_ms = 800u64;
             self.next_retry_at =
                 Some(Instant::now() + std::time::Duration::from_millis(backoff_ms));
             {
@@ -1844,10 +1826,9 @@ impl PlayerCore {
                 token: self.token,
                 state: PlaybackState::Buffering,
             });
-            let _ = self.event_tx.send(PlayerEvent::Toast(format!(
-                "Stream failed to load — retrying ({}/{})…",
-                self.retry_count, max_retries
-            )));
+            let _ = self.event_tx.send(PlayerEvent::Toast(
+                "Could not open the file. Trying again…".into(),
+            ));
             return;
         }
         // Budget exhausted: terminal, friendly, recoverable error.
@@ -2527,13 +2508,12 @@ impl PlayerCore {
         let _ = mpv.set_property("cache", "yes");
         let _ = mpv.set_property("cache-pause", "yes");
         let _ = mpv.set_property("cache-pause-initial", "yes");
-        let _ = mpv.set_property("cache-pause-wait", 0.5_f64);
-        let _ = mpv.set_property("cache-secs", 120.0_f64);
-        let _ = mpv.set_property("network-timeout", 60.0_f64);
-        let _ = mpv.set_property("demuxer-readahead-secs", 30.0_f64);
+        let _ = mpv.set_property("cache-pause-wait", 0.1_f64);
+        let _ = mpv.set_property("cache-secs", 30.0_f64);
+        let _ = mpv.set_property("demuxer-readahead-secs", 20.0_f64);
         let _ = mpv.set_property("demuxer-seekable-cache", "yes");
-        let _ = mpv.set_property("demuxer-max-bytes", "300MiB");
-        let _ = mpv.set_property("demuxer-max-back-bytes", "100MiB");
+        let _ = mpv.set_property("demuxer-max-bytes", "64MiB");
+        let _ = mpv.set_property("demuxer-max-back-bytes", "16MiB");
         self.render_context = NonNull::new(context);
         Ok(())
     }
@@ -2999,34 +2979,18 @@ fn read_audio_devices(mpv: &Mpv) -> Vec<PlayerAudioDevice> {
 /// format/codec problems are not worth auto-retrying aggressively.
 pub fn friendly_load_error(code: i32, _detail: &str) -> String {
     match code {
-        -13 => "The stream could not be loaded. The server may still be \
-                starting the transcode, or it may be offline — check the \
-                connection and try again."
-            .to_string(),
-        -17 => "That file format isn't supported for streaming here. \
-                Try another quality or the original file."
-            .to_string(),
-        -18 => "That stream format isn't supported. Try another quality \
-                or the original file."
-            .to_string(),
-        -16 => "Nothing to play — the stream was empty. Try again.".to_string(),
-        -14 => "No audio output device is available. Check your speakers \
-                or audio settings."
-            .to_string(),
-        -15 => "Video output failed to start. Try reloading, or change \
-                the hardware acceleration setting."
-            .to_string(),
-        -2 => "Not enough memory to start playback. Close other apps \
-                and try again."
-            .to_string(),
-        _ => "Playback failed. Check that the server is reachable, then \
-              retry — if it keeps happening, try a lower quality."
-            .to_string(),
+        -13 => "Cannot open the video. Check that the drive is connected and the file is readable.",
+        -17 | -18 => "This video format is unsupported or the file is damaged.",
+        -16 => "No playable video or audio was found in this file.",
+        -14 => "No audio output device is available. Check your sound settings.",
+        -15 => "Video output failed to start. Check your graphics driver.",
+        -2 => "Not enough memory to start playback. Close other apps and try again.",
+        _ => "Playback failed. Check that the file is complete and accessible.",
     }
+    .to_owned()
 }
 
 /// Whether a failed load with this mpv code is worth automatic retries.
-/// Loading failures on cold transcodes are the classic transient case.
 pub fn is_retryable_load_error(code: i32) -> bool {
     matches!(code, -13 | -20 | -1 | -16)
 }
@@ -3036,8 +3000,7 @@ pub fn is_retryable_load_error(code: i32) -> bool {
 /// `mpv_end_file_reason`; reason 4 (ERROR) is where mpv reports the
 /// detailed error, and the detailed code is read from the raw event in
 /// `pump` when available — otherwise reason 4 maps to the generic
-/// loading-failed code (-13), which is by far the most common cause
-/// (server not ready / unreachable / transcode cold start).
+/// loading-failed code (-13).
 fn mpv_error_from_end_file(reason: u32) -> i32 {
     match reason {
         4 => -13,
@@ -3093,7 +3056,7 @@ fn load_path(
     let _ = mpv.set_property("demuxer-max-back-bytes", "16MiB");
     let _ = mpv.set_property("vo", VIDEO_OUTPUT);
     let _ = mpv.set_property("vid", "auto");
-    let _ = mpv.set_property("sub-auto", if is_remote { "no" } else { "fuzzy" });
+    let _ = mpv.set_property("sub-auto", "fuzzy");
     apply_track_preferences_to_mpv(
         mpv,
         default_audio_lang,
