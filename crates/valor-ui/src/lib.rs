@@ -1,49 +1,178 @@
 pub mod texture_cache;
 pub mod theme;
-
 use egui::*;
-pub const INK: Color32 = Color32::from_rgb(12, 14, 19);
-pub const PANEL: Color32 = Color32::from_rgb(19, 22, 30);
-pub const TILE: Color32 = Color32::from_rgb(29, 33, 44);
-pub const LIT: Color32 = Color32::from_rgb(247, 177, 96);
-pub const SOFT: Color32 = Color32::from_rgb(161, 174, 194);
-pub const WHITE: Color32 = Color32::from_rgb(242, 243, 247);
+pub use theme::*;
+
 pub fn configure(ctx: &Context) {
-    let t = theme::ValorTheme::default();
+    let mut fonts = FontDefinitions::default();
+    for (name, bytes) in [
+        (
+            "Book",
+            include_bytes!("../../../assets/fonts/BeVietnamPro-Regular.ttf").as_slice(),
+        ),
+        (
+            "Medium",
+            include_bytes!("../../../assets/fonts/BeVietnamPro-Medium.ttf").as_slice(),
+        ),
+        (
+            "Bold",
+            include_bytes!("../../../assets/fonts/BeVietnamPro-Bold.ttf").as_slice(),
+        ),
+        (
+            "Glyph",
+            include_bytes!("../../../assets/fonts/lucide.ttf").as_slice(),
+        ),
+    ] {
+        fonts.font_data.insert(
+            name.into(),
+            std::sync::Arc::new(FontData::from_static(bytes)),
+        );
+        let mut family = fonts.families[&FontFamily::Proportional].clone();
+        family.insert(0, name.into());
+        fonts.families.insert(FontFamily::Name(name.into()), family);
+    }
+    fonts
+        .families
+        .get_mut(&FontFamily::Proportional)
+        .unwrap()
+        .insert(0, "Book".into());
+    ctx.set_fonts(fonts);
+    apply(ctx, LIT)
+}
+pub fn apply(ctx: &Context, a: Color32) {
     let mut v = Visuals::dark();
-    v.panel_fill = t.bg_color;
+    v.panel_fill = INK;
     v.window_fill = PANEL;
-    v.extreme_bg_color = INK;
-    v.override_text_color = Some(t.text_primary);
-    v.widgets.inactive.bg_fill = TILE;
-    v.widgets.inactive.weak_bg_fill = TILE;
-    v.widgets.hovered.weak_bg_fill = Color32::from_rgb(53, 60, 74);
-    v.selection.bg_fill = Color32::from_rgb(92, 62, 35);
-    v.selection.stroke = Stroke::new(1., t.accent_amber);
-    v.hyperlink_color = t.accent_amber;
+    v.extreme_bg_color = TILE;
+    v.override_text_color = Some(WHITE);
+    v.selection.bg_fill = a.gamma_multiply(0.55);
+    v.selection.stroke = Stroke::new(1.5, a);
+    v.hyperlink_color = a;
+    for (w, c) in [
+        (&mut v.widgets.inactive, TILE),
+        (&mut v.widgets.hovered, Color32::from_gray(57)),
+        (&mut v.widgets.active, a.gamma_multiply(0.65)),
+        (&mut v.widgets.open, TILE),
+    ] {
+        w.bg_fill = c;
+        w.weak_bg_fill = c;
+        w.bg_stroke = Stroke::NONE;
+        w.corner_radius = 9.into();
+        w.fg_stroke = Stroke::new(1.5, WHITE);
+    }
     ctx.set_visuals(v);
     ctx.global_style_mut(|s| {
-        s.spacing.item_spacing = vec2(10., 10.);
-        s.spacing.button_padding = vec2(12., 8.);
+        s.animation_time = 0.16;
+        s.spacing.item_spacing = vec2(10., 8.);
+        s.spacing.button_padding = vec2(14., 9.);
         s.text_styles
-            .insert(TextStyle::Body, FontId::proportional(15.));
-        s.text_styles
-            .insert(TextStyle::Button, FontId::proportional(14.));
+            .insert(TextStyle::Body, FontId::proportional(14.));
+        s.text_styles.insert(TextStyle::Button, medium(13.));
+        s.text_styles.insert(TextStyle::Heading, bold(21.));
     });
 }
+pub fn glyph(p: &Painter, at: Pos2, code: &str, size: f32, c: Color32) {
+    p.text(at, Align2::CENTER_CENTER, code, icons(size), c);
+}
+pub fn focus(ui: &Ui, r: &Response, rect: Rect, radius: u8) -> f32 {
+    let hot = r.hovered() || r.has_focus();
+    let t = ui
+        .ctx()
+        .animate_bool_with_time(r.id.with("hover"), hot, 0.15);
+    if r.has_focus() {
+        ui.painter().rect_stroke(
+            rect.expand(2.),
+            radius,
+            Stroke::new(1.5, WHITE),
+            StrokeKind::Outside,
+        );
+    }
+    t
+}
+pub fn tool(ui: &mut Ui, code: &str, hint: &str, size: f32) -> Response {
+    let (rect, r) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
+    let hot = focus(ui, &r, rect, 20);
+    ui.painter().circle_filled(
+        rect.center(),
+        size * 0.5,
+        Color32::from_white_alpha((hot * 38.) as u8),
+    );
+    glyph(
+        ui.painter(),
+        rect.center(),
+        code,
+        size * 0.54,
+        if ui.is_enabled() { WHITE } else { SOFT },
+    );
+    r.on_hover_cursor(CursorIcon::PointingHand)
+        .on_hover_text(hint)
+}
+pub fn pill(ui: &mut Ui, icon: &str, text: &str, primary: bool) -> Response {
+    let f = bold(14.);
+    let width = ui
+        .painter()
+        .layout_no_wrap(text.into(), f.clone(), WHITE)
+        .size()
+        .x
+        + if icon.is_empty() { 38. } else { 64. };
+    let (rect, r) = ui.allocate_exact_size(vec2(width, 43.), Sense::click());
+    let t = focus(ui, &r, rect, 22);
+    let bg = if primary {
+        ui.visuals().hyperlink_color
+    } else {
+        Color32::from_rgba_unmultiplied(45, 45, 52, 222)
+    };
+    let fg = if primary && bg.intensity() > 0.60 {
+        INK
+    } else {
+        WHITE
+    };
+    let bg = bg.lerp_to_gamma(Color32::WHITE, 0.10 * t);
+    let p = ui.painter();
+    p.rect_filled(rect, 22, bg);
+    if !icon.is_empty() {
+        glyph(p, rect.left_center() + vec2(24., 0.), icon, 17., fg)
+    }
+    p.text(
+        rect.center() + vec2(if icon.is_empty() { 0. } else { 12. }, 0.),
+        Align2::CENTER_CENTER,
+        text,
+        f,
+        fg,
+    );
+    r.on_hover_cursor(CursorIcon::PointingHand)
+}
 pub fn primary(ui: &mut Ui, text: &str) -> Response {
-    ui.add(
-        Button::new(RichText::new(text).color(INK).strong())
-            .corner_radius(8)
-            .fill(LIT)
-            .min_size(vec2(98., 36.)),
-    )
+    pill(ui, "", text, true)
 }
 pub fn small(ui: &mut Ui, text: impl Into<String>) {
     ui.label(RichText::new(text).size(13.).color(SOFT));
 }
 pub fn title(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text).size(26.).strong());
+    ui.label(RichText::new(text).font(bold(28.)));
+}
+pub fn fade(p: &Painter, r: Rect, from: Color32, to: Color32, vertical: bool) {
+    let mut m = Mesh::default();
+    m.colored_vertex(r.left_top(), from);
+    m.colored_vertex(r.right_top(), if vertical { from } else { to });
+    m.colored_vertex(r.right_bottom(), to);
+    m.colored_vertex(r.left_bottom(), if vertical { to } else { from });
+    m.add_triangle(0, 1, 2);
+    m.add_triangle(0, 2, 3);
+    p.add(m);
+}
+pub fn mark(p: &Painter, c: Pos2, r: f32, a: Color32) {
+    p.circle_filled(c, r, a);
+    p.circle_filled(c + vec2(0.36, -0.25) * r, r * 0.81, INK);
+    p.add(Shape::convex_polygon(
+        vec![
+            c + vec2(0.01, -0.43) * r,
+            c + vec2(0.70, 0.) * r,
+            c + vec2(0.01, 0.43) * r,
+        ],
+        WHITE,
+        Stroke::NONE,
+    ));
 }
 pub fn logo(ctx: &Context) -> TextureHandle {
     let tree = resvg::usvg::Tree::from_data(

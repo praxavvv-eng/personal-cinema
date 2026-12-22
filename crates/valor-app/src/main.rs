@@ -28,21 +28,6 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         "Personal Cinema",
         native_options,
-        Box::new(move |cc| {
-            let mut fonts = egui::FontDefinitions::default();
-            fonts.font_data.insert(
-                "Inter".to_owned(),
-                std::sync::Arc::new(egui::FontData::from_static(include_bytes!(
-                    "../../../assets/fonts/Inter.ttf"
-                ))),
-            );
-            fonts
-                .families
-                .entry(egui::FontFamily::Proportional)
-                .or_default()
-                .insert(0, "Inter".to_owned());
-            cc.egui_ctx.set_fonts(fonts);
-            Ok(Box::new(ValorShellApp::new(cc)?))
-        }),
+        Box::new(move |cc| Ok(Box::new(ValorShellApp::new(cc)?))),
     )
 }
