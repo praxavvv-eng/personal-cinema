@@ -67,7 +67,9 @@ impl FirstFrame {
         let mut strip = [0; 64 * 4];
         sample(&mut strip);
         self.submitted = strip
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .any(|px| px[..3].iter().any(|v| *v > 12));
     }
 }

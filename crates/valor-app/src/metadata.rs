@@ -227,7 +227,7 @@ pub enum Update {
 pub type ResultT<T> = Result<T, &'static str>;
 fn http() -> ureq::Agent {
     // Rustls registers the sole compiled provider for ureq before the first request.
-    let _ = rustls::ClientConfig::builder();
+    let _ = rustls::crypto::ring::default_provider().install_default();
     ureq::Agent::config_builder()
         .http_status_as_error(false)
         .max_redirects(0)
@@ -406,11 +406,13 @@ fn resolve(
             }
         }
     }
-    let valid =
-        previous.filter(|(m, t)| m.tmdb_id == id && m.enriched && now - t < 7 * 86400 && !refresh);
-    let mut changed = valid.is_none();
-    let (mut info, at) = if let Some(v) = valid {
-        v
+    let mut prior = previous.filter(|(m, _)| m.tmdb_id == id);
+    let fresh = prior
+        .as_ref()
+        .is_some_and(|(m, t)| m.enriched && now - *t < 7 * 86400 && !refresh);
+    let mut changed = !fresh;
+    let (mut info, at) = if fresh {
+        prior.take().unwrap()
     } else {
         let value = get(&format!("{kind}/{id}"))?;
         let m = details(kind, &g.title, &value)
@@ -426,11 +428,14 @@ fn resolve(
             if info.episodes.contains_key(&sn) {
                 continue;
             }
-            if let Ok(value) = get(&format!("tv/{id}/season/{sn}")) {
-                if let Some(rows) = season_data(&value) {
-                    info.episodes.insert(sn, rows);
-                    changed = true
-                }
+            let fetched = get(&format!("tv/{id}/season/{sn}"))
+                .ok()
+                .and_then(|value| season_data(&value));
+            // A partial refresh must not erase cached stills or episode names.
+            // Only the previous match for this exact TMDB id is eligible.
+            if let Some(rows) = fetched.or_else(|| prior.as_mut()?.0.episodes.remove(&sn)) {
+                info.episodes.insert(sn, rows);
+                changed = true;
             }
         }
     }
@@ -654,6 +659,12 @@ fn sticky_folder_matches_once_across_new_seasons_and_remaps() {
     };
     assert_eq!(m.episodes[&1][&1].title, "Arrival");
     assert_eq!(queries.len(), 3);
+    let updated = resolve(&db, &g, None, None, true, |url| match url {
+        "tv/123" => Ok(serde_json::json!({"id":123,"name":"Our Sticky Love","number_of_seasons":1,"seasons":[{"season_number":1,"episode_count":5}]})),
+        "tv/123/season/1" => Err("offline"),
+        _ => panic!("unexpected request {url}"),
+    }).unwrap();
+    assert!(matches!(updated, Update::Info(_, ref data) if data.episodes[&1][&1].title=="Arrival"));
     add(show.join("EP4.mkv"), 4);
     let g = scan();
     assert_eq!(m.season(&g.files[3]), Some(1));

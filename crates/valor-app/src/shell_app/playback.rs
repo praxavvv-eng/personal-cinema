@@ -178,6 +178,19 @@ impl ValorShellApp {
     fn full(&mut self, ctx: &egui::Context) {
         self.play.full = !self.play.full;
         ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.play.full));
+        // A monitor-sized WGL window can switch to direct presentation, leaving
+        // the previous window image frozen on some Windows display drivers.
+        // Keep native borderless positioning/restoration, but extend the client
+        // one physical row beyond the monitor to keep desktop composition.
+        #[cfg(windows)]
+        if self.play.full {
+            if let Some(size) = ctx.input(|i| i.viewport().monitor_size) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(
+                    size + vec2(0., 1. / ctx.pixels_per_point()),
+                ));
+            }
+        }
+        ctx.request_repaint();
     }
     fn leave(&mut self, ctx: &egui::Context) {
         self.checkpoint();
@@ -440,9 +453,19 @@ impl ValorShellApp {
         if self.playing.is_none() {
             return;
         }
-        let r = ui.max_rect();
         let p = ui.painter().clone();
-        p.rect_filled(r, 0, Color32::BLACK);
+        p.rect_filled(ui.max_rect(), 0, Color32::BLACK);
+        let r = if self.play.full {
+            // Keep the mpv target at exact display resolution, even on a
+            // compositor surface with an extra row.
+            let mut rect = ui.max_rect();
+            if let Some(size) = ctx.input(|i| i.viewport().monitor_size) {
+                rect.max.y = rect.bottom().min(rect.top() + size.y);
+            }
+            rect
+        } else {
+            ui.max_rect()
+        };
         let bridge = self.player.render_bridge();
         if !matches!(s.state, State::Loading | State::Idle | State::Error) {
             p.add(video_surface(

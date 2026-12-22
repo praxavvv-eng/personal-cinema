@@ -8,8 +8,8 @@ fn main() -> eframe::Result<()> {
         Ok(None) => return Ok(()),
         Err(_) => None,
     };
-    let win_w = 1280.;
-    let win_h = 736.;
+    let win_w = 1180.;
+    let win_h = 650.;
     let app_icon = eframe::icon_data::from_png_bytes(include_bytes!("../../../assets/cinema.png"))
         .unwrap_or_default();
 
@@ -21,6 +21,7 @@ fn main() -> eframe::Result<()> {
             .with_inner_size([win_w, win_h])
             .with_min_inner_size([680.0, 475.0])
             .with_transparent(false),
+        centered: true,
         renderer: eframe::Renderer::Glow,
         ..Default::default()
     };

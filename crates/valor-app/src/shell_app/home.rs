@@ -31,13 +31,13 @@ fn year(g: &Group, m: &TmdbSeriesInfo) -> String {
 fn caption(g: &Group, m: &TmdbSeriesInfo) -> String {
     let mut a = vec![year(g, m)];
     if m.vote_average > 0. {
-        a.push(format!("{:.1} / 10", m.vote_average))
+        a.push(format!("{:.1}/10", m.vote_average))
     }
     if g.cat != 0 {
-        a.push(format!("{} episodes", g.files.len()))
+        a.push(format!("{} ep", g.files.len()))
     }
     a.retain(|s| !s.is_empty());
-    a.join("   ·   ")
+    a.join("  ·  ")
 }
 fn crop(s: &str, n: usize) -> String {
     if s.chars().count() <= n {

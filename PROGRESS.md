@@ -18,3 +18,8 @@ Objective: cinematic library first, then a low-distraction player, measured rend
 - E validated at d85f88b in Windows run 51092676874 (35 workspace + 1 multitrack, install/reinstall/removal). Added bounded first-picture timing to About, prior-token guard and hover fix. Next verify these in F with renamed binaries.
 
 - F · Lunar.exe, NSIS, README and build-windows.ps1 now test the pinned v1 installer and data preservation. Next verify Windows job, download and check digests, inspect UI and playback, document limitations and publish v2.0.0 only if gates pass.
+
+- F · 663caee Windows run 51093798690 passed 36 workspace tests and separate libmpv multitrack, Clippy with warnings, x64 imports, NSIS v1 upgrade/reinstall/uninstall and data marker checks. Next verify local hashes, observe actual application, fix any defects before publishing. No release yet.
+- F · Downloaded 51093798690 into outputs/Lunar-v2.0.0, verified outer digest, SHA256SUMS, extracted content, version and architecture. Launch confirmation pending for this build. Next inspect Home, category, detail, Settings, player, fullscreen and About startup estimate. No user content in release assets.
+
+- F · Actual Home, category and series captures on 663caee showed cached content, direct play and windowed pause. User confirmed frozen/smaller fullscreen. Center the launch window, shorten poster metadata, keep borderless WGL composed with one extra row outside the mpv viewport. Preserve cached episodes on partial TMDB refresh (API timed out). Next rerun CI and retest live before publishing.
