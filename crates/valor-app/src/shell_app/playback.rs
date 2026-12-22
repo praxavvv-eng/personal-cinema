@@ -400,7 +400,7 @@ impl ValorShellApp {
             center.min.y += 65.;
             center.max.y -= 105.;
         }
-        let click = ui.interact(center, ui.id().with("screen"), Sense::click());
+        let click = ui.interact(center, ui.scope_id().with("screen"), Sense::click());
         if click.double_clicked() {
             self.full(&ctx)
         } else if click.clicked() {

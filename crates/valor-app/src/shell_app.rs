@@ -622,6 +622,33 @@ impl ValorShellApp {
             }
         }
     }
+    fn set_root(&mut self, i: usize, path: PathBuf) {
+        let overlaps = self.roots.iter().enumerate().any(|(j, p)| {
+            j != i
+                && !p.as_os_str().is_empty()
+                && (valor_core::path_is_within(&path, p) || valor_core::path_is_within(p, &path))
+        });
+        if !path.as_os_str().is_empty() && (path.to_string_lossy().starts_with(r"\\") || overlaps) {
+            self.note =
+                "Choose a separate local folder that does not overlap another category.".into();
+            return;
+        }
+        let mut roots = self.roots.clone();
+        roots[i] = path;
+        if self
+            .db
+            .set_kv("roots", &serde_json::to_string(&roots).unwrap())
+            .is_err()
+        {
+            self.note = "Could not save folder settings".into();
+            return;
+        }
+        self.roots = roots;
+        self.status[i] = "Checking folder…".into();
+        self.note.clear();
+        self.refresh();
+    }
+
     fn settings(&mut self, ui: &mut Ui) {
         title(ui, "Settings");
         ui.add_space(8.);
@@ -631,27 +658,32 @@ impl ValorShellApp {
             "Choose separate folders. Personal Cinema reads your videos in place.",
         );
         for (i, cat) in CATS.iter().enumerate() {
-            Frame::new().fill(PANEL).corner_radius(10).inner_margin(12).show(ui,|ui|{
- ui.set_width(ui.available_width());
- ui.horizontal(|ui|{
- ui.strong(*cat);
- ui.with_layout(Layout::right_to_left(Align::Center),|ui|{
- let chosen=!self.roots[i].as_os_str().is_empty();
- let replacement=if ui.button(if chosen{"Change"}else{"Choose folder"}).clicked(){rfd::FileDialog::new().set_title(format!("Choose {cat} folder")).pick_folder()}else if chosen&&ui.button("Disconnect").clicked(){Some(PathBuf::new())}else{None};
- if let Some(path)=replacement{
- let path=valor_core::normalize_path(&path);
- if !path.as_os_str().is_empty()&&(path.to_string_lossy().starts_with(r"\\")||self.roots.iter().enumerate().any(|(j,p)|j!=i&&!p.as_os_str().is_empty()&&(valor_core::path_is_within(&path,p)||valor_core::path_is_within(p,&path)))){
- self.note="Choose a separate local folder that does not overlap another category.".into();
- }else{
- self.roots[i]=path;self.status[i]="Checking folder…".into();
- self.note=if self.db.set_kv("roots",&serde_json::to_string(&self.roots).unwrap()).is_ok(){String::new()}else{"Could not save folder settings".into()};
- self.refresh();
- }
- }
- });
- });
- if !self.roots[i].as_os_str().is_empty(){small(ui,self.roots[i].display().to_string());ui.colored_label(LIT,&self.status[i]);}
- });
+            let group = Frame::new().fill(PANEL).corner_radius(10).inner_margin(12);
+            group.show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.strong(*cat);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let chosen = !self.roots[i].as_os_str().is_empty();
+                        if ui
+                            .button(if chosen { "Change" } else { "Choose folder" })
+                            .clicked()
+                        {
+                            let dialog =
+                                rfd::FileDialog::new().set_title(format!("Choose {cat} folder"));
+                            if let Some(p) = dialog.pick_folder() {
+                                self.set_root(i, valor_core::normalize_path(&p));
+                            }
+                        } else if chosen && ui.button("Disconnect").clicked() {
+                            self.set_root(i, PathBuf::new());
+                        }
+                    });
+                });
+                if !self.roots[i].as_os_str().is_empty() {
+                    small(ui, self.roots[i].display().to_string());
+                    ui.colored_label(LIT, &self.status[i]);
+                }
+            });
         }
         if ui.button("Check folders now").clicked() {
             self.refresh();
@@ -864,15 +896,26 @@ impl ValorShellApp {
             .collect();
         if list.is_empty() {
             ui.add_space(24.);
-            Frame::new().fill(PANEL).corner_radius(14).inner_margin(24).show(ui,|ui|{
- ui.set_width(ui.available_width());
- if self.page==1&&!q.is_empty(){ui.heading("No matching titles");small(ui,"Try a different title or filename.");}
- else{
- ui.label(RichText::new("Your library starts here").size(22.));
- small(ui,"Connect a local folder to start watching. New videos appear automatically.");
- if primary(ui,"Choose folders").clicked(){self.page=6;}
- }
- });
+            let card = Frame::new().fill(PANEL).corner_radius(14).inner_margin(26);
+            card.show(ui,|ui|{
+                ui.set_width(ui.available_width());
+                if self.page==1&&!q.is_empty(){
+                    ui.heading("No matching titles");
+                    small(ui,"Try a different title or filename.");
+                }else{
+                    let category=self.page.checked_sub(2).filter(|i|*i<4);
+                    let selected=category.is_some_and(|i|!self.roots[i].as_os_str().is_empty());
+                    ui.label(RichText::new(if selected{"No videos here yet"}else{"Your library starts here"}).size(23.));
+                    if let Some(i)=category.filter(|_|selected){
+                        small(ui,self.roots[i].display().to_string());
+                        small(ui,&self.status[i]);
+                    }else{
+                        small(ui,"Choose a folder for your films or series. New videos appear automatically.");
+                    }
+                    ui.add_space(4.);
+                    if primary(ui,if selected{"Manage folders"}else{"Choose folders"}).clicked(){self.page=6;}
+                }
+            });
             return;
         }
         if self.page == 0 {
@@ -1128,7 +1171,8 @@ impl ValorShellApp {
             );
         }
         let episodes = self.season.and_then(|s| info.episodes.get(&s));
-        for v in g.files.iter().filter(|v| info.season(v) == self.season) {
+        let active_season = self.season;
+        for v in g.files.iter().filter(|v| info.season(v) == active_season) {
             let fp = &v.item.fingerprint;
             let ep = v.name.ep.and_then(|e| episodes?.get(&e));
             let pos = self.positions.get(fp);
