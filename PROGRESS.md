@@ -16,3 +16,5 @@ Objective: cinematic library first, then a low-distraction player, measured rend
 - E · Fixed D run 51091953964 compile error on sibling visibility of home::rebuild. service.rs removes unused meter, device enumeration and repeated video-output changes on load, keeps hardware decoding and bounded readahead without initial cache wait. New FBO retains matching frame during resize. Playback queues use watcher availability. Texture decode caps. Next F run Windows suite, verify visual screens and package branded upgrade. No measured latency claim.
 
 - E validated at d85f88b in Windows run 51092676874 (35 workspace + 1 multitrack, install/reinstall/removal). Added bounded first-picture timing to About, prior-token guard and hover fix. Next verify these in F with renamed binaries.
+
+- F · Lunar.exe, NSIS, README and build-windows.ps1 now test the pinned v1 installer and data preservation. Next verify Windows job, download and check digests, inspect UI and playback, document limitations and publish v2.0.0 only if gates pass.

@@ -4,7 +4,7 @@ Set-Location (Split-Path $PSScriptRoot -Parent)
 $root=(Get-Location).ProviderPath
 $stage=Join-Path $root 'dist\windows'
 New-Item -ItemType Directory $stage -Force | Out-Null
-Copy-Item -LiteralPath 'target/release/PersonalCinema.exe','libmpv/libmpv-2.dll','libmpv/vulkan-1.dll','README.md','LICENSE' -Destination $stage -Force
+Copy-Item -LiteralPath 'target/release/Lunar.exe','libmpv/libmpv-2.dll','libmpv/vulkan-1.dll','README.md','LICENSE' -Destination $stage -Force
 # Use the MSVC tools already needed for building the x64 Rust workspace.
 $dumpbin = (Get-Command dumpbin.exe -ErrorAction SilentlyContinue).Source
 if (!$dumpbin) {
@@ -12,12 +12,12 @@ if (!$dumpbin) {
     $dumpbin = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -find 'VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe' | Select-Object -First 1
 }
 if (!$dumpbin) {throw 'MSVC dumpbin.exe is required for runtime verification'}
-foreach ($file in 'PersonalCinema.exe','libmpv-2.dll','vulkan-1.dll') {
+foreach ($file in 'Lunar.exe','libmpv-2.dll','vulkan-1.dll') {
     $binary = Join-Path $stage $file
     $info = & $dumpbin /nologo /headers /dependents $binary
     if ($LASTEXITCODE -ne 0 -or !($info -match '8664 machine')) {throw "Expected an x64 binary for $file"}
     $imports = @($info | ForEach-Object {if ($_.Trim() -match '^[\w.-]+\.dll$') { $_.Trim() }})
-    if (!$imports.Count -or ($file -eq 'PersonalCinema.exe' -and $imports -notcontains 'libmpv-2.dll')) {throw "Failed to verify library imports for $file"}
+    if (!$imports.Count -or ($file -eq 'Lunar.exe' -and $imports -notcontains 'libmpv-2.dll')) {throw "Failed to verify library imports for $file"}
     foreach ($dll in $imports) {
         if ($dll -match '^(vcruntime|msvcp|concrt)[0-9]+') {throw "Unexpected MSVC runtime dependency $dll"}
         if ($dll -notmatch '^(api-ms-|ext-ms-)' -and $dll -notin @('libmpv-2.dll','vulkan-1.dll') -and !(Test-Path -LiteralPath "$env:windir\System32\$dll")) {
@@ -33,7 +33,7 @@ Be Vietnam Pro is bundled under the SIL Open Font License. TMDB's blue square is
 The bundled libmpv runtime is the x86_64 build from https://github.com/zhongfly/mpv-winbuild/releases/tag/2026-12-21-af4a2cd749
 Build sources and scripts are at https://github.com/zhongfly/mpv-winbuild and https://github.com/mpv-player/mpv/tree/af4a2cd749 .
 Vulkan loader 1.4.370.0 is from https://sdk.lunarg.com/sdk/download/1.4.370.0/windows/VulkanRT-X64-1.4.370.0-Components.zip
-This package is for private use. Check the bundled components' source and redistribution requirements before distributing a copy.
+Lucide icons and their license are included below. See the individual notices for component terms.
 "@ | Set-Content $notices
 Get-Content -Raw libmpv/VulkanRT-License.txt,assets/BeVietnamPro-OFL.txt,assets/Lucide-LICENSE,assets/mpv-copyright.txt,assets/GPL-3.txt | Add-Content $notices
 $meta = cargo metadata --locked --format-version 1 --filter-platform x86_64-pc-windows-msvc | ConvertFrom-Json -AsHashtable
@@ -45,10 +45,10 @@ foreach ($pkg in $meta.packages | Sort-Object name,version) {
         Get-Content -LiteralPath $_.FullName -Raw | Add-Content $notices
     }
 }
-Compress-Archive -Path "$stage/*" -DestinationPath dist/PersonalCinema-Portable-x64.zip -Force
+Compress-Archive -Path "$stage/*" -DestinationPath dist/Lunar-Portable-x64.zip -Force
 $compiler = Join-Path ${env:ProgramFiles(x86)} 'NSIS/makensis.exe'
 if (!(Test-Path $compiler)) {$compiler = (Get-Command makensis.exe).Source}
-$files = @('PersonalCinema.exe','libmpv-2.dll','vulkan-1.dll','README.md','LICENSE','ThirdParty.txt')
+$files = @('Lunar.exe','libmpv-2.dll','vulkan-1.dll','README.md','LICENSE','ThirdParty.txt')
 foreach ($file in $files) {
     $payload = Get-Item -LiteralPath (Join-Path $stage $file)
     if (!$payload.Length) {throw "Empty payload $file"}
@@ -56,7 +56,7 @@ foreach ($file in $files) {
 }
 & $compiler /V3 "/DROOT=$root" (Join-Path $root 'packaging\PersonalCinema.nsi')
 if ($LASTEXITCODE -ne 0) {throw 'NSIS failed'}
-& 7z x -y -otarget/installer-check dist/PersonalCinema-Setup.exe | Out-Null
+& 7z x -y -otarget/installer-check dist/Lunar-Setup.exe | Out-Null
 if ($LASTEXITCODE -ne 0) {throw 'Installer extraction failed'}
 foreach ($file in Get-ChildItem -LiteralPath $stage -File) {
     if ((Get-FileHash $file.FullName).Hash -ne (Get-FileHash "target/installer-check/$($file.Name)").Hash) {throw "Payload mismatch for $($file.Name)"}
@@ -67,16 +67,27 @@ Get-ChildItem dist/*.exe,dist/*.zip | ForEach-Object { "$((Get-FileHash $_.FullN
 if ($env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_ENVIRONMENT -eq 'github-hosted') {
     $installed = Join-Path $env:LOCALAPPDATA 'Programs\Personal Cinema'
     if (Test-Path $installed) {throw 'Expected a clean hosted runner'}
+    # Pin the previous installer and exercise a real in-place migration.
+    $legacy=Join-Path $root 'target\PersonalCinema-v1.exe'
+    Invoke-WebRequest 'https://github.com/praxavvv-eng/personal-cinema/releases/download/v1.0.0/PersonalCinema-Setup.exe' -OutFile $legacy -MaximumRetryCount 2
+    if((Get-FileHash $legacy).Hash -ne '647235CC420AB3DA2B8EA5CB61AB8A5D39704CB3F5EE60BEFC5BEC390F40AA4D'){throw 'Wrong v1 installer'}
+    $proc=Start-Process -FilePath $legacy -ArgumentList '/S' -Wait -PassThru -WindowStyle Hidden
+    if($proc.ExitCode -or !(Test-Path "$installed\PersonalCinema.exe")){throw 'Baseline install failed'}
+    $sentinel=Join-Path $env:LOCALAPPDATA 'Personal Cinema\library-test.txt'
+    New-Item -Force -ItemType File $sentinel -Value "Keep my history" | Out-Null
     foreach ($pass in 'install','upgrade') {
-        $proc=Start-Process -FilePath "$root\dist\PersonalCinema-Setup.exe" -ArgumentList '/S' -Wait -PassThru -WindowStyle Hidden
+        $proc=Start-Process -FilePath "$root\dist\Lunar-Setup.exe" -ArgumentList '/S' -Wait -PassThru -WindowStyle Hidden
         if ($proc.ExitCode) {throw "NSIS $pass failed"}
         foreach ($file in $files) {
             if ((Get-FileHash (Join-Path $stage $file)).Hash -ne (Get-FileHash (Join-Path $installed $file)).Hash) {throw "$pass hash mismatch for $file"}
         }
         Write-Output "Verified $pass and $($files.Count) installed files."
     }
+    if((Test-Path "$installed\PersonalCinema.exe") -or (Get-Content $sentinel) -ne "Keep my history"){throw 'Migration failed'}
+    Write-Output 'Verified v1 to Lunar migration and preserved data marker.'
     $uninstall=Join-Path $installed 'Uninstall.exe'
     $proc=Start-Process -FilePath $uninstall -ArgumentList '/S' -WindowStyle Hidden -Wait -PassThru
-    if ($proc.ExitCode -or (Test-Path (Join-Path $installed 'PersonalCinema.exe'))) {throw 'NSIS uninstall failed'}
+    if ($proc.ExitCode -or (Test-Path (Join-Path $installed 'Lunar.exe'))) {throw 'NSIS uninstall failed'}
+    if ((Get-Content $sentinel) -ne "Keep my history"){throw 'Uninstaller touched data'}
     Write-Output 'Verified removal from the hosted test runner.'
 }

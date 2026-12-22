@@ -1,6 +1,6 @@
 Unicode true
 Name "Lunar"
-OutFile "${ROOT}\dist\PersonalCinema-Setup.exe"
+OutFile "${ROOT}\dist\Lunar-Setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\Personal Cinema"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
@@ -23,15 +23,15 @@ Var FinishTitle
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_TITLE "$FinishTitle"
 !define MUI_FINISHPAGE_TEXT "Lunar is ready to use. Click Finish to close Setup."
-!define MUI_FINISHPAGE_RUN "$INSTDIR\PersonalCinema.exe"
+!define MUI_FINISHPAGE_RUN "$INSTDIR\Lunar.exe"
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
 
 Function .onInit
-  ; Earlier releases did not write an uninstall key.
   IfFileExists "$INSTDIR\PersonalCinema.exe" update
+  IfFileExists "$INSTDIR\Lunar.exe" update
   StrCpy $Action "Install"
   StrCpy $ProgressTitle "Installing Lunar"
   StrCpy $FinishTitle "Lunar installed"
@@ -69,26 +69,32 @@ Section "Lunar"
   ; Check all destinations before replacing any part of the old installation.
   StrCpy $0 "$INSTDIR\PersonalCinema.exe"
   Call CheckFile
+  StrCpy $0 "$INSTDIR\Lunar.exe"
+  Call CheckFile
   StrCpy $0 "$INSTDIR\libmpv-2.dll"
   Call CheckFile
   StrCpy $0 "$INSTDIR\vulkan-1.dll"
   Call CheckFile
 
   SetOutPath "$INSTDIR"
-  File "${ROOT}\dist\windows\PersonalCinema.exe"
+  File "${ROOT}\dist\windows\Lunar.exe"
   File "${ROOT}\dist\windows\libmpv-2.dll"
   File "${ROOT}\dist\windows\vulkan-1.dll"
   File "${ROOT}\dist\windows\README.md"
   File "${ROOT}\dist\windows\LICENSE"
   File "${ROOT}\dist\windows\ThirdParty.txt"
+  ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\PersonalCinema" "DisplayIcon"
+  ${If} $0 == "$INSTDIR\PersonalCinema.exe"
+  Delete "$INSTDIR\PersonalCinema.exe"
   Delete "$DESKTOP\Personal Cinema.lnk"
   Delete "$SMPROGRAMS\Personal Cinema.lnk"
+  ${EndIf}
   WriteUninstaller "$INSTDIR\Uninstall.exe"
-  CreateShortcut "$DESKTOP\Lunar.lnk" "$INSTDIR\PersonalCinema.exe"
-  CreateShortcut "$SMPROGRAMS\Lunar.lnk" "$INSTDIR\PersonalCinema.exe"
+  CreateShortcut "$DESKTOP\Lunar.lnk" "$INSTDIR\Lunar.exe"
+  CreateShortcut "$SMPROGRAMS\Lunar.lnk" "$INSTDIR\Lunar.exe"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\PersonalCinema" "DisplayName" "Lunar"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\PersonalCinema" "DisplayVersion" "2.0.0"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\PersonalCinema" "DisplayIcon" "$INSTDIR\PersonalCinema.exe"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\PersonalCinema" "DisplayIcon" "$INSTDIR\Lunar.exe"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\PersonalCinema" "UninstallString" '"$INSTDIR\Uninstall.exe"'
 SectionEnd
 
@@ -96,7 +102,7 @@ Section "Uninstall"
   SetShellVarContext current
   Delete "$SMPROGRAMS\Lunar.lnk"
   Delete "$DESKTOP\Lunar.lnk"
-  Delete "$INSTDIR\PersonalCinema.exe"
+  Delete "$INSTDIR\Lunar.exe"
   Delete "$INSTDIR\libmpv-2.dll"
   Delete "$INSTDIR\vulkan-1.dll"
   Delete "$INSTDIR\ThirdParty.txt"

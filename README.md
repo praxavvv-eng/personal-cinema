@@ -1,12 +1,14 @@
-# Personal Cinema for Windows
+# Lunar for Windows
 
-Personal Cinema 1.0 is a local movie and series player for Windows x64, based on [Valor v1.1.0](https://github.com/harsheye/valor/tree/b74fb58be82c15fbc25127cddcc927be4bc51acf). The private repository is independent of upstream. The original MIT license and copyright are in LICENSE. Component licenses accompany the executable.
+Lunar 2.0 is a local movie and series player for Windows x64, based on [Valor v1.1.0](https://github.com/harsheye/valor/tree/b74fb58be82c15fbc25127cddcc927be4bc51acf). Lunar bundles Be Vietnam Pro and Lucide. The original MIT license and copyright are in LICENSE. Component licenses accompany the executable.
 
 ## Start watching
 
-Run PersonalCinema-Setup.exe to install for your Windows account, or extract the entire portable ZIP into a folder and run PersonalCinema.exe. Keep libmpv-2.dll and vulkan-1.dll beside it. The Windows x64 build links the Microsoft C runtime statically. Both packages use the same per-user library. These builds are unsigned. Windows may show an unfamiliar publisher warning.
+Run Lunar-Setup.exe to install for your Windows account, or extract the entire portable ZIP into a folder and run Lunar.exe. Keep libmpv-2.dll and vulkan-1.dll beside it. The Windows x64 build links the Microsoft C runtime statically. Both packages use the same per-user library. These builds are unsigned. Windows may show an unfamiliar publisher warning.
 
-Open Settings and choose a separate local root for each category you use. Keep one series per folder. Either of these layouts works.
+Upgrading from Personal Cinema 1.0? Close the old app and run Lunar Setup. The library, history, matches and saved credential stay in place.
+
+Open Settings > Library and choose a separate local root for each category you use. Keep one series per folder. Either of these layouts works.
 
     K-Dramas\Our Sticky Love\EP1.mkv
     Web Series\Show Name (2025)\Season 2\Episode 01.mkv
@@ -16,11 +18,13 @@ Allow a few seconds after a copy finishes. Check folders now retries a scan. Dis
 
 For optional online details, save your own TMDB v3 API key or v4 read token in Settings. Windows Credential Manager stores it under PersonalCinema/TMDB. Clear the field and save to remove it. Title searches send cleaned titles to TMDB. Posters and episode stills come from TMDB. The app never uploads video files. This product uses the TMDB API but is not endorsed or certified by TMDB.
 
-Open a poster. Choose Match on TMDB or Change match to correct a title for the whole series folder. Use Map on an episode to specify a season and episode, including season 0 for specials. Flat, ambiguous seasons stay unassigned until confirmed. For multi-season anime with absolute numbers, check the episode against TMDB before mapping. A multi-episode file plays as a single video. Local playback and resume work without a key.
+Use the three dots on a detail page to correct a title for the whole series folder. Use the three dots on an episode to specify a season and episode, including season 0 for specials. Flat, ambiguous seasons stay unassigned until confirmed. For multi-season anime with absolute numbers, check the episode against TMDB before mapping. A multi-episode file plays as a single video. Local playback and resume work without a key.
 
 ## Player
 
-Tap Space to pause or play. Hold Space for 2× and release to restore the prior speed. Left and Right seek ten seconds. Up and Down adjust volume. M mutes. N and P change episode. F, F11 or double click toggles fullscreen. Esc exits fullscreen, then returns to the library. Tracks selects audio and embedded or external subtitles.
+Tap Space to pause or play. Hold Space for 2× and release to restore the prior speed. Left and Right seek by 10 seconds by default. Up and Down adjust volume. M mutes. N and P change episode. F, F11 or double click toggles fullscreen. Esc exits fullscreen, then returns to the library. Use the captions icon to select audio or embedded and external subtitles.
+
+Settings > Playback controls the hide delay (1 to 5 seconds), seek interval (5, 10 or 15 seconds), default speed and sizing. Fit keeps the whole image visible. Fill crops to the window. Original displays video at native dimensions. Subtitles & audio includes text size, outline and language preferences. Settings > About estimates start time from Play to the frame after a fresh nonblack center sample. A dark opening can delay or suppress the estimate. No measurements are sent anywhere.
 
 ## Local data
 
@@ -45,4 +49,4 @@ The build script verifies the pinned libmpv and LunarG archives. Packages and ha
     git remote set-url --push upstream DISABLED
     git fetch upstream rust
 
-See PROGRESS.md for the import checkpoint. The executable retains the Valor workspace, original media library database and scanner, libmpv service, seek worker and OpenGL surface. Personal Cinema uses a single egui interface and intentionally excludes upstream streaming and server integrations.
+See PROGRESS.md for the import checkpoint. The executable retains the Valor workspace, original media library database and scanner, libmpv service, seek worker and OpenGL surface. Lunar uses a single egui interface and intentionally excludes upstream streaming and server integrations.

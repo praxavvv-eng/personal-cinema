@@ -74,7 +74,7 @@ BEGIN\n\
             VALUE \"FileDescription\", \"Lunar\"\n\
             VALUE \"FileVersion\", \"{version}\"\n\
             VALUE \"InternalName\", \"Lunar\"\n\
-            VALUE \"OriginalFilename\", \"PersonalCinema.exe\"\n\
+            VALUE \"OriginalFilename\", \"Lunar.exe\"\n\
             VALUE \"ProductName\", \"Lunar\"\n\
             VALUE \"ProductVersion\", \"{version}\"\n\
         END\n\
