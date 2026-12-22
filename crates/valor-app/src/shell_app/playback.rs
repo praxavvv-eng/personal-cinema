@@ -2,6 +2,10 @@ use super::*;
 
 #[derive(Default)]
 pub(super) struct Controls {
+    feedback: Option<(Instant, String)>,
+    burst: Option<(Instant, f64, i32)>,
+    speed: f64,
+    initialized: Option<u64>,
     last_motion: Option<Instant>,
     click_due: Option<f64>,
     last_saved: Option<Instant>,
@@ -42,6 +46,7 @@ impl ValorShellApp {
             .collect();
         self.playing = Some(g.clone());
         self.play = Controls::default();
+        self.play.speed = self.prefs.speed;
         self.play.last_motion = Some(Instant::now());
         self.play.last_saved = Some(Instant::now());
         self.player.events().try_iter().for_each(drop);
@@ -50,10 +55,17 @@ impl ValorShellApp {
             return;
         }
         let tracks = self.tracks();
+        let enabled = !tracks.off && (tracks.sub.is_some() || self.prefs.subs != "off");
         self.command(Cmd::SetTrackPreferences {
-            default_audio_lang: tracks.audio.map(|(_, s)| s).unwrap_or_else(|| "eng".into()),
-            default_sub_lang: tracks.sub.map(|(_, s)| s).unwrap_or_else(|| "eng".into()),
-            subtitles_enabled: !tracks.off,
+            default_audio_lang: tracks
+                .audio
+                .map(|(_, s)| s)
+                .unwrap_or_else(|| self.prefs.audio.clone()),
+            default_sub_lang: tracks
+                .sub
+                .map(|(_, s)| s)
+                .unwrap_or_else(|| self.prefs.subs.clone()),
+            subtitles_enabled: enabled,
             audio_device: "auto".into(),
         });
         self.command(Cmd::Open {
@@ -165,6 +177,7 @@ impl ValorShellApp {
     fn leave(&mut self, ctx: &egui::Context) {
         self.checkpoint();
         let token = self.player.snapshot().read().token;
+        self.release_hold(token, false);
         self.command(Cmd::Stop { token });
         if self.play.full {
             self.full(ctx);
@@ -177,6 +190,7 @@ impl ValorShellApp {
         if (next && s.queue_index + 1 < s.queue.len()) || (!next && s.queue_index > 0) {
             self.checkpoint();
             let token = s.token;
+            self.release_hold(token, false);
             self.command(if next {
                 Cmd::Next { token }
             } else {
@@ -184,8 +198,55 @@ impl ValorShellApp {
             });
         }
     }
+    fn toast(&mut self, text: String) {
+        self.play.feedback = Some((Instant::now(), text));
+    }
+    fn seek_by(&mut self, s: &PlayerSnapshot, dir: i32) {
+        if s.duration_secs <= 0. {
+            return;
+        }
+        let step = self.prefs.interval as i32 * dir;
+        let (from, sum) = self
+            .play
+            .burst
+            .filter(|(t, _, _)| t.elapsed().as_secs_f32() < 0.65)
+            .map_or((s.position_secs, 0), |(_, at, n)| (at, n));
+        let seconds = (from + step as f64).clamp(0., s.duration_secs);
+        self.play.burst = Some((Instant::now(), seconds, sum + step));
+        self.command(Cmd::Seek {
+            token: s.token,
+            seconds,
+            exact: true,
+        });
+        self.toast(format!("{:+}s", sum + step));
+    }
+    fn display_options(&mut self, token: u64) {
+        self.command(Cmd::Display {
+            token,
+            fit: self.prefs.fit,
+            scale: self.prefs.sub_size,
+            outline: self.prefs.outline,
+        });
+    }
+    fn release_hold(&mut self, token: u64, tap: bool) {
+        if let Some((_, speed, fast)) = self.play.held.take() {
+            if fast {
+                self.command(Cmd::SetSpeed { token, speed });
+                self.toast(format!("{speed}×"));
+            } else if tap {
+                self.command(Cmd::Toggle { token })
+            }
+        }
+    }
     fn keys(&mut self, ctx: &egui::Context, s: &PlayerSnapshot) {
         let token = s.token;
+        if !ctx.input(|i| i.focused)
+            || egui::Popup::is_any_open(ctx)
+            || ctx.egui_wants_keyboard_input()
+        {
+            self.release_hold(token, false);
+            return;
+        }
         let key = |k| ctx.input(|i| i.key_pressed(k));
         if key(Key::Escape) {
             if self.play.full {
@@ -202,7 +263,8 @@ impl ValorShellApp {
             self.command(Cmd::SetMute {
                 token,
                 muted: !s.muted,
-            })
+            });
+            self.toast(if s.muted { "Sound on" } else { "Muted" }.into())
         }
         if key(Key::N) {
             self.skip_item(s, true)
@@ -210,95 +272,95 @@ impl ValorShellApp {
         if key(Key::P) {
             self.skip_item(s, false)
         }
-        if key(Key::ArrowLeft) || key(Key::ArrowRight) {
-            self.command(Cmd::Seek {
-                token,
-                seconds: s.position_secs + if key(Key::ArrowLeft) { -10. } else { 10. },
-                exact: true,
-            });
+        for (k, d) in [(Key::ArrowLeft, -1), (Key::ArrowRight, 1)] {
+            if key(k) {
+                self.seek_by(s, d)
+            }
         }
         if key(Key::ArrowUp) || key(Key::ArrowDown) {
-            self.command(Cmd::SetVolume {
-                token,
-                volume: (s.volume + if key(Key::ArrowUp) { 5. } else { -5. }).clamp(0., 100.),
-            })
+            let volume = (s.volume + if key(Key::ArrowUp) { 5. } else { -5. }).clamp(0., 100.);
+            self.command(Cmd::SetVolume { token, volume });
+            self.toast(format!("Volume  {volume:.0}%"));
         }
-        let pressed = ctx.input(|i| i.key_down(Key::Space) && i.focused);
-        if pressed {
-            let t = self
-                .play
-                .held
-                .get_or_insert((Instant::now(), s.speed.max(0.25), false));
-            if !t.2 && t.0.elapsed() >= Duration::from_millis(320) {
-                t.2 = true;
-                self.command(Cmd::SetSpeed { token, speed: 2. });
+        if key(Key::Space) && self.play.held.is_none() {
+            self.play.held = Some((Instant::now(), s.speed.max(0.25), false));
+        }
+        if ctx.input(|i| i.key_down(Key::Space)) {
+            if let Some(t) = self.play.held.as_mut() {
+                if !t.2 && t.0.elapsed() >= Duration::from_millis(320) {
+                    t.2 = true;
+                    self.command(Cmd::SetSpeed { token, speed: 2. });
+                    self.toast("2×".into());
+                } else if !t.2 {
+                    ctx.request_repaint_after(Duration::from_millis(35));
+                }
             }
-            ctx.request_repaint_after(Duration::from_millis(40));
-        } else if let Some((_, speed, fast)) = self.play.held.take() {
-            if fast {
-                self.command(Cmd::SetSpeed { token, speed })
-            } else if ctx.input(|i| i.focused) {
-                self.command(Cmd::Toggle { token })
-            }
+        } else {
+            self.release_hold(token, true)
         }
     }
     fn track_menu(&mut self, ui: &mut Ui, s: &PlayerSnapshot) {
         let token = s.token;
-        ui.menu_button("Tracks", |ui| {
-            for kind in ["audio", "sub"] {
-                ui.strong(if kind == "audio" {
-                    "Audio"
-                } else {
-                    "Subtitles"
-                });
-                if kind == "sub" && ui.button("Off").clicked() {
-                    let mut t = self.tracks();
-                    t.off = true;
-                    self.save_tracks(&t);
-                    self.command(Cmd::DisableSubtitles { token });
-                    ui.close();
-                }
-                for v in s.tracks.iter().filter(|v| v.kind == kind) {
-                    let name = format!(
-                        "{}  {}  {}",
-                        v.id,
-                        v.language.as_deref().unwrap_or(""),
-                        v.title.as_deref().or(v.codec.as_deref()).unwrap_or(kind)
-                    );
-                    if ui.selectable_label(v.selected, name).clicked() {
+        ui.menu_button(RichText::new(icon::CAPTIONS).font(icons(20.)), |ui| {
+            ui.set_max_width(320.);
+            ScrollArea::vertical().max_height(300.).show(ui, |ui| {
+                for kind in ["audio", "sub"] {
+                    ui.strong(if kind == "audio" {
+                        "Audio"
+                    } else {
+                        "Subtitles"
+                    });
+                    if kind == "sub" && ui.button("Off").clicked() {
                         let mut t = self.tracks();
-                        let choice = Some((v.id, v.language.clone().unwrap_or_default()));
-                        if kind == "audio" {
-                            t.audio = choice
-                        } else {
-                            t.off = false;
-                            if !v.external {
-                                t.sub = choice;
-                            }
-                        }
+                        t.off = true;
                         self.save_tracks(&t);
-                        self.command(Cmd::SelectTrack {
-                            token,
-                            id: v.id,
-                            kind: kind.into(),
-                        });
+                        self.command(Cmd::DisableSubtitles { token });
                         ui.close();
                     }
+                    for v in s.tracks.iter().filter(|v| v.kind == kind) {
+                        let name = format!(
+                            "{}  {}  {}",
+                            v.id,
+                            v.language.as_deref().unwrap_or(""),
+                            v.title.as_deref().or(v.codec.as_deref()).unwrap_or(kind)
+                        );
+                        if ui.selectable_label(v.selected, name).clicked() {
+                            let mut t = self.tracks();
+                            let choice = Some((v.id, v.language.clone().unwrap_or_default()));
+                            if kind == "audio" {
+                                t.audio = choice
+                            } else {
+                                t.off = false;
+                                if !v.external {
+                                    t.sub = choice;
+                                }
+                            }
+                            self.save_tracks(&t);
+                            self.command(Cmd::SelectTrack {
+                                token,
+                                id: v.id,
+                                kind: kind.into(),
+                            });
+                            ui.close();
+                        }
+                    }
                 }
-            }
-            if ui.button("Open subtitle file…").clicked() {
-                if let Some(path) = rfd::FileDialog::new()
-                    .add_filter(
-                        "Subtitles",
-                        &["srt", "vtt", "ass", "ssa", "sub", "idx", "sup"],
-                    )
-                    .pick_file()
-                {
-                    self.command(Cmd::LoadSubtitle { token, path });
+                if ui.button("Open subtitle file…").clicked() {
+                    if let Some(path) = rfd::FileDialog::new()
+                        .add_filter(
+                            "Subtitles",
+                            &["srt", "vtt", "ass", "ssa", "sub", "idx", "sup"],
+                        )
+                        .pick_file()
+                    {
+                        self.command(Cmd::LoadSubtitle { token, path });
+                    }
+                    ui.close();
                 }
-                ui.close();
-            }
-        });
+            });
+        })
+        .response
+        .on_hover_text("Audio and subtitles");
     }
     pub(super) fn player_page(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
@@ -322,12 +384,22 @@ impl ValorShellApp {
             }
         }
         if self.play.current != s.path {
+            self.play.burst = None;
+            self.play.feedback = None;
+            self.play.held = None;
             self.play.current = s.path.clone();
             self.play.click_due = None;
             self.play.applied = false;
             self.play.drag = None;
             self.play.error = None;
             self.play.last_motion = Some(Instant::now());
+        }
+        if self.play.initialized != Some(token) && matches!(s.state, State::Playing | State::Paused)
+        {
+            self.play.initialized = Some(token);
+            self.display_options(token);
+            let speed = self.play.speed;
+            self.command(Cmd::SetSpeed { token, speed });
         }
         self.restore(&s);
         if self
@@ -339,10 +411,7 @@ impl ValorShellApp {
             self.checkpoint();
         }
         if ctx.input(|i| {
-            !i.events.is_empty()
-                && (i.pointer.delta() != egui::Vec2::ZERO
-                    || i.pointer.any_down()
-                    || !i.keys_down.is_empty())
+            i.pointer.delta().length_sq() > 1. || i.pointer.any_pressed() || i.pointer.any_down()
         }) {
             self.play.last_motion = Some(Instant::now());
         }
@@ -351,7 +420,7 @@ impl ValorShellApp {
             return;
         }
         let r = ui.max_rect();
-        let p = ui.painter();
+        let p = ui.painter().clone();
         p.rect_filled(r, 0, Color32::BLACK);
         let bridge = self.player.render_bridge();
         p.add(video_surface(
@@ -384,13 +453,48 @@ impl ValorShellApp {
                 WHITE,
             );
         }
-        let show = s.state != State::Playing
-            || self
-                .play
+        let hovering = ctx.input(|i| {
+            i.pointer.hover_pos().is_some_and(|pt| {
+                r.contains(pt) && (pt.y > r.bottom() - 94. || pt.y < r.top() + 56.)
+            })
+        });
+        let show = visible(
+            s.state,
+            self.play
                 .last_motion
-                .is_some_and(|t| t.elapsed().as_secs_f32() < 2.6)
-            || egui::Popup::is_any_open(&ctx)
-            || self.play.drag.is_some();
+                .map_or(f64::MAX, |t| t.elapsed().as_secs_f64()),
+            self.prefs.hide,
+            hovering,
+            egui::Popup::is_any_open(&ctx),
+            self.play.drag.is_some(),
+        );
+        if let Some((time, text)) = &self.play.feedback {
+            if time.elapsed() < Duration::from_millis(800) || self.play.held.is_some_and(|v| v.2) {
+                let c = r.center_top() + vec2(0., r.height() * 0.18);
+                p.rect_filled(
+                    Rect::from_center_size(c, vec2(128., 36.)),
+                    18,
+                    Color32::from_black_alpha(173),
+                );
+                p.text(c, Align2::CENTER_CENTER, text, medium(15.), WHITE);
+            }
+        }
+        if show {
+            fade(
+                &p,
+                Rect::from_min_size(r.min, vec2(r.width(), 90.)),
+                Color32::from_black_alpha(175),
+                Color32::TRANSPARENT,
+                true,
+            );
+            fade(
+                &p,
+                Rect::from_min_max(r.left_bottom() - vec2(0., 135.), r.max),
+                Color32::TRANSPARENT,
+                Color32::from_black_alpha(222),
+                true,
+            );
+        }
         ctx.request_repaint_after(Duration::from_millis(if s.state == State::Playing {
             80
         } else if s.state == State::Loading {
@@ -425,39 +529,46 @@ impl ValorShellApp {
             ctx.set_cursor_icon(egui::CursorIcon::None);
             return;
         }
+        let wide = r.width() > 820.;
+        let pad = if wide { 28. } else { 14. };
+        let hi = r.left_top() + vec2(pad, 14.);
         let mut top = ui.new_child(
             UiBuilder::new()
-                .max_rect(Rect::from_min_size(
-                    r.min + vec2(14., 12.),
-                    vec2(r.width() - 28., 46.),
-                ))
+                .max_rect(Rect::from_min_size(hi, vec2(r.width() - 2. * pad, 40.)))
                 .layout(Layout::left_to_right(Align::Center)),
         );
-        if top.button("‹  Library").clicked() {
+        if tool(&mut top, icon::ARROW_LEFT, "Back to library", 38.).clicked() {
             self.leave(&ctx);
             return;
         }
-        if let Some(path) = &s.path {
-            let name = path.file_name().unwrap_or_default().to_string_lossy();
+        if let Some(g) = &self.playing {
+            let title = self.meta.get(&g.key).map_or(&g.title, |m| &m.name);
+            let suffix = g
+                .files
+                .iter()
+                .find(|v| Some(Path::new(&v.item.file_path)) == s.path.as_deref() && g.cat != 0)
+                .map(|v| {
+                    format!(
+                        "    /    {}",
+                        episode_number(v, self.meta.get(&g.key).map(AsRef::as_ref))
+                    )
+                })
+                .unwrap_or_default();
             top.add(
-                egui::Label::new(
-                    RichText::new(name).background_color(Color32::from_black_alpha(170)),
-                )
-                .truncate(),
+                egui::Label::new(RichText::new(format!("{title}{suffix}")).font(medium(16.)))
+                    .truncate(),
             );
         }
         let bar = Rect::from_min_max(
-            r.left_bottom() + vec2(12., -96.),
-            r.right_bottom() - vec2(12., 10.),
+            r.left_bottom() + vec2(pad, -89.),
+            r.right_bottom() - vec2(pad, 10.),
         );
-        ui.painter()
-            .rect_filled(bar, 12, Color32::from_rgba_unmultiplied(16, 18, 24, 231));
         let mut row = ui.new_child(
             UiBuilder::new()
-                .max_rect(bar.shrink2(vec2(15., 9.)))
+                .max_rect(bar)
                 .layout(Layout::top_down(Align::Min)),
         );
-        row.spacing_mut().item_spacing = vec2(7., 5.);
+        row.spacing_mut().item_spacing = vec2(if wide { 7. } else { 2. }, 4.);
         let (seek, drag) =
             row.allocate_exact_size(vec2(row.available_width(), 20.), Sense::click_and_drag());
         if s.duration_secs > 0. {
@@ -481,70 +592,171 @@ impl ValorShellApp {
         let at = self.play.drag.unwrap_or(s.position_secs);
         let frac = (at / s.duration_secs.max(1.)).clamp(0., 1.) as f32;
         let line = Rect::from_center_size(seek.center(), vec2(seek.width(), 4.));
-        progress(row.painter(), line, frac);
+        row.painter()
+            .rect_filled(line, 2, Color32::from_white_alpha(90));
+        row.painter().rect_filled(
+            Rect::from_min_size(line.min, vec2(line.width() * frac, 4.)),
+            2,
+            ui.visuals().hyperlink_color,
+        );
+        if let Some(point) = drag.hover_pos() {
+            let ratio = ((point.x - seek.left()) / seek.width()).clamp(0., 1.);
+            row.painter().text(
+                pos2(
+                    point.x.clamp(seek.left() + 34., seek.right() - 34.),
+                    seek.top() - 12.,
+                ),
+                Align2::CENTER_CENTER,
+                clock(ratio as f64 * s.duration_secs),
+                medium(13.),
+                WHITE,
+            );
+        }
         row.painter().circle_filled(
             line.left_center() + vec2(line.width() * frac, 0.),
             if drag.hovered() { 7. } else { 5. },
-            LIT,
+            WHITE,
         );
+
         row.horizontal(|ui| {
-            ui.spacing_mut().button_padding = vec2(8., 7.);
+            let size = if wide { 38. } else { 32. };
             if s.queue.len() > 1
                 && ui
-                    .add_enabled(s.queue_index > 0, Button::new("Prev"))
+                    .add_enabled_ui(s.queue_index > 0, |ui| {
+                        tool(ui, icon::SKIP_BACK, "Previous  P", size)
+                    })
+                    .inner
                     .clicked()
             {
                 self.skip_item(&s, false);
             }
-            if ui
-                .button(if s.state == State::Paused {
-                    "Play"
-                } else {
-                    "Pause"
-                })
-                .clicked()
+            let step = self.prefs.interval;
+            if tool(ui, icon::REWIND, &format!("Back {step}s  ←"), size).clicked() {
+                self.seek_by(&s, -1)
+            }
+            let paused = s.state == State::Paused;
+            if tool(
+                ui,
+                if paused { icon::PLAY } else { icon::PAUSE },
+                "Play or pause  Space",
+                size + 5.,
+            )
+            .clicked()
             {
                 self.command(Cmd::Toggle { token })
             }
+            if tool(ui, icon::FAST_FORWARD, &format!("Forward {step}s  →"), size).clicked() {
+                self.seek_by(&s, 1)
+            }
             if s.queue.len() > 1
                 && ui
-                    .add_enabled(s.queue_index + 1 < s.queue.len(), Button::new("Next"))
+                    .add_enabled_ui(s.queue_index + 1 < s.queue.len(), |ui| {
+                        tool(ui, icon::SKIP_FORWARD, "Next  N", size)
+                    })
+                    .inner
                     .clicked()
             {
                 self.skip_item(&s, true);
             }
-            small(ui, format!("{} / {}", clock(at), clock(s.duration_secs)));
+            if tool(
+                ui,
+                if s.muted {
+                    icon::VOLUME_X
+                } else {
+                    icon::VOLUME_2
+                },
+                "Mute  M",
+                size,
+            )
+            .clicked()
+            {
+                self.command(Cmd::SetMute {
+                    token,
+                    muted: !s.muted,
+                })
+            }
+            ui.spacing_mut().slider_width = if wide { 82. } else { 55. };
+            let mut volume = s.volume;
+            if ui
+                .add(egui::Slider::new(&mut volume, 0.0..=100.).show_value(false))
+                .on_hover_text("Volume  ↑ ↓")
+                .changed()
+            {
+                self.command(Cmd::SetVolume { token, volume });
+            }
+            ui.label(
+                RichText::new(format!("{}   /   {}", clock(at), clock(s.duration_secs)))
+                    .font(medium(12.)),
+            );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui
-                    .button(if self.play.full { "Window" } else { "Full" })
-                    .clicked()
+                if tool(
+                    ui,
+                    if self.play.full {
+                        icon::MINIMIZE
+                    } else {
+                        icon::MAXIMIZE
+                    },
+                    "Fullscreen  F",
+                    size,
+                )
+                .clicked()
                 {
                     self.full(&ctx)
                 }
-                self.track_menu(ui, &s);
-                ui.menu_button(format!("{}×", s.speed.max(0.25)), |ui| {
-                    for speed in [0.5, 0.75, 1., 1.25, 1.5, 1.75, 2.] {
-                        if ui.button(format!("{speed}×")).clicked() {
-                            self.command(Cmd::SetSpeed { token, speed });
+                ui.visuals_mut().button_frame = false;
+                ui.spacing_mut().button_padding = vec2(7., 7.);
+                ui.menu_button(RichText::new(icon::RATIO).font(icons(19.)), |ui| {
+                    for (i, name) in settings::FITS.iter().enumerate() {
+                        if ui.selectable_label(self.prefs.fit == i, *name).clicked() {
+                            self.prefs.fit = i;
+                            self.display_options(token);
+                            self.save_prefs(&ctx);
                             ui.close();
                         }
                     }
-                });
-                let mut volume = s.volume;
-                ui.spacing_mut().slider_width = if r.width() > 800. { 85. } else { 50. };
-                if ui
-                    .add(egui::Slider::new(&mut volume, 0.0..=100.).show_value(false))
-                    .changed()
-                {
-                    self.command(Cmd::SetVolume { token, volume });
-                }
-                if ui.button(if s.muted { "Sound" } else { "Mute" }).clicked() {
-                    self.command(Cmd::SetMute {
-                        token,
-                        muted: !s.muted,
-                    })
-                }
+                })
+                .response
+                .on_hover_text("Video size");
+                ui.menu_button(RichText::new(icon::GAUGE).font(icons(19.)), |ui| {
+                    for speed in [0.5, 0.75, 1., 1.25, 1.5, 1.75, 2.] {
+                        if ui
+                            .selectable_label(s.speed == speed, format!("{speed}×"))
+                            .clicked()
+                        {
+                            self.command(Cmd::SetSpeed { token, speed });
+                            self.play.speed = speed;
+                            self.toast(format!("{speed}×"));
+                            ui.close();
+                        }
+                    }
+                })
+                .response
+                .on_hover_text(format!("Playback speed  {}×", s.speed));
+                self.track_menu(ui, &s);
             });
         });
     }
+}
+
+fn visible(state: State, age: f64, delay: f64, hover: bool, menu: bool, drag: bool) -> bool {
+    !matches!(state, State::Playing | State::Seeking | State::Buffering)
+        || age < delay
+        || hover
+        || menu
+        || drag
+}
+#[test]
+fn feedback_does_not_reveal_transport() {
+    for state in [State::Playing, State::Seeking, State::Buffering] {
+        assert!(!visible(state, 3., 2., false, false, false));
+        assert!(visible(state, 0.8, 1., false, false, false));
+        for (hover, menu, drag) in [
+            (true, false, false),
+            (false, true, false),
+            (false, false, true),
+        ] {
+            assert!(visible(state, 9., 2., hover, menu, drag));
+        }
+    }
+    assert!(visible(State::Paused, 5., 2., false, false, false));
 }

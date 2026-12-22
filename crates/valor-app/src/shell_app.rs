@@ -963,7 +963,7 @@ impl ValorShellApp {
                 .filter(|s| !s.is_empty())
                 .unwrap_or(&fname);
 
-            let hit = ui.interact(cover, ui.id().with(fp), Sense::click());
+            let hit = ui.interact(cover, ui.scope_id().with(fp), Sense::click());
             let t = focus(ui, &hit, cover, 10);
             let p = ui.painter();
             p.rect_filled(cover, 10, TILE);

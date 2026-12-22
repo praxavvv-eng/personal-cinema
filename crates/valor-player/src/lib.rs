@@ -218,6 +218,12 @@ pub enum PlayerCommand {
     FrameBack {
         token: u64,
     },
+    Display {
+        token: u64,
+        fit: usize,
+        scale: f64,
+        outline: bool,
+    },
     SetSpeed {
         token: u64,
         speed: f64,

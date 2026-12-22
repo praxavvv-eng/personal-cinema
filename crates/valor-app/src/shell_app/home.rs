@@ -94,7 +94,7 @@ impl ValorShellApp {
             };
             let c = pos2(cx, cy);
             let rect = Rect::from_center_size(c, vec2(bounds.width() - 10., step.min(59.)));
-            let response = ui.interact(rect, ui.id().with(i), Sense::click());
+            let response = ui.interact(rect, ui.scope_id().with(i), Sense::click());
             let t = focus(ui, &response, rect, 14);
             let selected = self.page == i;
             if selected || t > 0. {
@@ -201,7 +201,7 @@ impl ValorShellApp {
                 let c = center - vec2(65. + (count - 1 - i) as f32 * 18., 0.);
                 let r = Rect::from_center_size(c, vec2(17., 26.));
                 if ui
-                    .interact(r, ui.id().with(("dot", i)), Sense::click())
+                    .interact(r, ui.scope_id().with(("dot", i)), Sense::click())
                     .on_hover_cursor(egui::CursorIcon::PointingHand)
                     .clicked()
                 {

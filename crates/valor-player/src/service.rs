@@ -1081,6 +1081,22 @@ impl PlayerCore {
                 .mpv()?
                 .command("frame-back-step", &[])
                 .map_err(|e| e.to_string())?,
+            PlayerCommand::Display {
+                token,
+                fit,
+                scale,
+                outline,
+            } if token == active_token => {
+                let mpv = self.mpv()?;
+                mpv.set_property("video-unscaled", if fit == 2 { "yes" } else { "no" })
+                    .map_err(|e| e.to_string())?;
+                mpv.set_property("panscan", if fit == 1 { 1.0_f64 } else { 0.0_f64 })
+                    .map_err(|e| e.to_string())?;
+                mpv.set_property("sub-scale", scale.clamp(0.5, 2.))
+                    .map_err(|e| e.to_string())?;
+                mpv.set_property("sub-border-size", if outline { 2.8_f64 } else { 0.0_f64 })
+                    .map_err(|e| e.to_string())?;
+            }
             PlayerCommand::SetSpeed { token, speed } if token == active_token => {
                 let s = speed.clamp(0.1, 4.0);
                 self.mpv()?
@@ -1621,6 +1637,7 @@ impl PlayerCore {
             | PlayerCommand::SkipRel { .. }
             | PlayerCommand::FrameStep { .. }
             | PlayerCommand::FrameBack { .. }
+            | PlayerCommand::Display { .. }
             | PlayerCommand::SetSpeed { .. }
             | PlayerCommand::SetVolume { .. }
             | PlayerCommand::SetMute { .. }
@@ -3222,6 +3239,27 @@ mod local_tests {
                 && s.tracks.iter().filter(|t| t.kind == "audio").count() == 2
         });
         let token = s.token;
+        for fit in [1, 2, 0] {
+            player
+                .send(C::Display {
+                    token,
+                    fit,
+                    scale: 1.25,
+                    outline: true,
+                })
+                .unwrap();
+            let core = player.core.lock();
+            let mpv = core.mpv.as_ref().unwrap();
+            assert_eq!(mpv.get_property::<f64>("sub-scale").unwrap(), 1.25);
+            assert_eq!(
+                mpv.get_property::<f64>("panscan").unwrap(),
+                if fit == 1 { 1. } else { 0. }
+            );
+            assert_eq!(
+                mpv.get_property::<String>("video-unscaled").unwrap(),
+                if fit == 2 { "yes" } else { "no" }
+            );
+        }
         player.send(C::Pause { token }).unwrap();
         await_state(&player, "pause", |s| s.state == PlaybackState::Paused);
         player

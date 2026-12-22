@@ -10,3 +10,5 @@ Objective: cinematic library first, then a low-distraction player, measured rend
 - B · Lunar 2 branding, logo, installer identity with existing path, native chrome, compact rail, real backdrop hero and visible horizontal shelves in shell_app/home.rs. fmt and locked metadata pass. Windows build pending. Next C replace category grid, details and settings, extend cached metadata.
 
 - C · shell_app.rs and settings.rs now use a visible-range poster grid, search, season tabs, episode tiles and preference sections. metadata.rs requests credits and logos with details. Added v1 cache decoding and preference restart tests, expanded layout coverage. Scanner unchanged. GitHub reports public origin, retain existing visibility. Next D connect overlay and mpv settings.
+
+- D · B passed Windows run 51024306777. playback.rs and valor-player service now support a compact gradient overlay, isolated feedback, auto-hide controls, hold release, track menus, subtitle scale, outline and video sizing. Added null-output mpv property and overlay tests. Formatted, awaiting Windows validation. Next E inspect startup/GL lifetime, remove blocking path probes and retain frames during resize.
