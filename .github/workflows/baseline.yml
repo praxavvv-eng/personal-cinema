@@ -1,0 +1,35 @@
+name: Valor upstream baseline
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [.github/workflows/baseline.yml]
+permissions:
+  contents: read
+jobs:
+  original:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: harsheye/valor
+          ref: b74fb58be82c15fbc25127cddcc927be4bc51acf
+          persist-credentials: false
+          sparse-checkout: |
+            crates
+            assets
+            public
+      - run: |
+          git rev-parse HEAD
+          rustc -Vv
+          ./download-mpv.ps1
+          Copy-Item libmpv/mpv.lib libmpv/libmpv.lib
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: cinema
+          cache-on-failure: true
+      - run: cargo build --locked -p valor-app --timings
+        env:
+          CARGO_PROFILE_DEV_DEBUG: 0
+          CARGO_INCREMENTAL: 0
+      - run: Get-Item target/debug/valor-app.exe | Select-Object Name,Length
