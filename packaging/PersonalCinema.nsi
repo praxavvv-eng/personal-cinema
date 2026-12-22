@@ -71,10 +71,13 @@ Section "Personal Cinema"
   Call CheckFile
   StrCpy $0 "$INSTDIR\libmpv-2.dll"
   Call CheckFile
+  StrCpy $0 "$INSTDIR\vulkan-1.dll"
+  Call CheckFile
 
   SetOutPath "$INSTDIR"
   File "${ROOT}\dist\windows\PersonalCinema.exe"
   File "${ROOT}\dist\windows\libmpv-2.dll"
+  File "${ROOT}\dist\windows\vulkan-1.dll"
   File "${ROOT}\dist\windows\README.md"
   File "${ROOT}\dist\windows\LICENSE"
   File "${ROOT}\dist\windows\ThirdParty.txt"
@@ -93,6 +96,7 @@ Section "Uninstall"
   Delete "$DESKTOP\Personal Cinema.lnk"
   Delete "$INSTDIR\PersonalCinema.exe"
   Delete "$INSTDIR\libmpv-2.dll"
+  Delete "$INSTDIR\vulkan-1.dll"
   Delete "$INSTDIR\ThirdParty.txt"
   Delete "$INSTDIR\README.md"
   Delete "$INSTDIR\LICENSE"

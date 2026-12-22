@@ -18,3 +18,14 @@ Copy-Item $importLibrary (Join-Path $mpvDir 'mpv.lib') -Force
 Copy-Item $importLibrary (Join-Path $mpvDir 'mpv-2.lib') -Force
 
 Copy-Item $importLibrary (Join-Path $mpvDir 'libmpv.lib') -Force
+
+# This libmpv build imports the Vulkan loader even with OpenGL output.
+# Keep a pinned copy next to libmpv. Do not install or replace graphics drivers.
+$components='VulkanRT-X64-1.4.370.0-Components'
+$runtime = Join-Path $mpvDir "$components.zip"
+Invoke-WebRequest -Uri "https://sdk.lunarg.com/sdk/download/1.4.370.0/windows/$components.zip" -OutFile $runtime -MaximumRetryCount 2
+if ((Get-FileHash $runtime).Hash -ne 'c6da9e9a9cd77302e93fa4d1c5e1bbe7587abad80108d5dbebebe0d9ee9dd82f') {throw 'Unexpected Vulkan archive checksum'}
+& $sevenZip e -y "-o$mpvDir" $runtime "$components/x64/vulkan-1.dll" "$components/VulkanRT-License.txt" | Out-Host
+if ($LASTEXITCODE -ne 0 -or (Get-FileHash "$mpvDir/vulkan-1.dll").Hash -ne '9498883131ff5cf0519700bdcda52713c917b2355cc277af8fade5fd2fe45969') {
+    throw 'Cannot verify the x64 Vulkan loader'
+}

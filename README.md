@@ -4,7 +4,7 @@ Personal Cinema 1.0 is a local movie and series player for Windows x64, based on
 
 ## Start watching
 
-Run PersonalCinema-Setup.exe to install for your Windows account, or extract the entire portable ZIP into a folder and run PersonalCinema.exe. Keep libmpv-2.dll beside it. The Windows x64 build links the Microsoft C runtime statically. Both packages use the same per-user library. These builds are unsigned. Windows may show an unfamiliar publisher warning.
+Run PersonalCinema-Setup.exe to install for your Windows account, or extract the entire portable ZIP into a folder and run PersonalCinema.exe. Keep libmpv-2.dll and vulkan-1.dll beside it. The Windows x64 build links the Microsoft C runtime statically. Both packages use the same per-user library. These builds are unsigned. Windows may show an unfamiliar publisher warning.
 
 Open Settings and choose a separate local root for each category you use. Keep one series per folder. Either of these layouts works.
 
@@ -39,7 +39,7 @@ Use Windows x64, Visual Studio Build Tools with Desktop development with C++ and
     cargo clippy --release --locked --workspace --all-targets --no-deps
     ./packaging/build-windows.ps1
 
-The build script verifies the pinned libmpv archive. Packages and hashes appear in dist. GitHub Actions builds main on Windows. To follow upstream in another clone, use these commands.
+The build script verifies the pinned libmpv and LunarG archives. Packages and hashes appear in dist. GitHub Actions builds main on Windows. To follow upstream in another clone, use these commands.
 
     git remote add upstream https://github.com/harsheye/valor.git
     git remote set-url --push upstream DISABLED

@@ -4,7 +4,7 @@ Set-Location (Split-Path $PSScriptRoot -Parent)
 $root=(Get-Location).ProviderPath
 $stage=Join-Path $root 'dist\windows'
 New-Item -ItemType Directory $stage -Force | Out-Null
-Copy-Item -LiteralPath 'target/release/PersonalCinema.exe','libmpv/libmpv-2.dll','README.md','LICENSE' -Destination $stage -Force
+Copy-Item -LiteralPath 'target/release/PersonalCinema.exe','libmpv/libmpv-2.dll','libmpv/vulkan-1.dll','README.md','LICENSE' -Destination $stage -Force
 # Use the MSVC tools already needed for building the x64 Rust workspace.
 $dumpbin = (Get-Command dumpbin.exe -ErrorAction SilentlyContinue).Source
 if (!$dumpbin) {
@@ -12,7 +12,7 @@ if (!$dumpbin) {
     $dumpbin = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -find 'VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe' | Select-Object -First 1
 }
 if (!$dumpbin) {throw 'MSVC dumpbin.exe is required for runtime verification'}
-foreach ($file in 'PersonalCinema.exe','libmpv-2.dll') {
+foreach ($file in 'PersonalCinema.exe','libmpv-2.dll','vulkan-1.dll') {
     $binary = Join-Path $stage $file
     $info = & $dumpbin /nologo /headers /dependents $binary
     if ($LASTEXITCODE -ne 0 -or !($info -match '8664 machine')) {throw "Expected an x64 binary for $file"}
@@ -20,7 +20,7 @@ foreach ($file in 'PersonalCinema.exe','libmpv-2.dll') {
     if (!$imports.Count -or ($file -eq 'PersonalCinema.exe' -and $imports -notcontains 'libmpv-2.dll')) {throw "Failed to verify library imports for $file"}
     foreach ($dll in $imports) {
         if ($dll -match '^(vcruntime|msvcp|concrt)[0-9]+') {throw "Unexpected MSVC runtime dependency $dll"}
-        if ($dll -notmatch '^(api-ms-|ext-ms-)' -and $dll -ne 'libmpv-2.dll' -and !(Test-Path -LiteralPath "$env:windir\System32\$dll")) {
+        if ($dll -notmatch '^(api-ms-|ext-ms-)' -and $dll -notin @('libmpv-2.dll','vulkan-1.dll') -and !(Test-Path -LiteralPath "$env:windir\System32\$dll")) {
             throw "Missing runtime dependency $dll for $file"
         }
     }
@@ -32,9 +32,10 @@ Personal Cinema uses Valor, MIT, Copyright (c) 2026 harsheye. See LICENSE.
 Inter is bundled under the SIL Open Font License. TMDB's blue square is the original branding asset by Travis Bell, https://www.themoviedb.org/about/logos-attribution.
 The bundled libmpv runtime is the x86_64 build from https://github.com/zhongfly/mpv-winbuild/releases/tag/2026-12-21-af4a2cd749
 Build sources and scripts are at https://github.com/zhongfly/mpv-winbuild and https://github.com/mpv-player/mpv/tree/af4a2cd749 .
+Vulkan loader 1.4.370.0 is from https://sdk.lunarg.com/sdk/download/1.4.370.0/windows/VulkanRT-X64-1.4.370.0-Components.zip
 This package is for private use. Check the bundled components' source and redistribution requirements before distributing a copy.
 "@ | Set-Content $notices
-Get-Content -Raw assets/Inter-OFL.txt,assets/mpv-copyright.txt,assets/GPL-3.txt | Add-Content $notices
+Get-Content -Raw libmpv/VulkanRT-License.txt,assets/Inter-OFL.txt,assets/mpv-copyright.txt,assets/GPL-3.txt | Add-Content $notices
 $meta = cargo metadata --locked --format-version 1 --filter-platform x86_64-pc-windows-msvc | ConvertFrom-Json -AsHashtable
 if ($LASTEXITCODE -ne 0) {throw 'Cannot get component list'}
 foreach ($pkg in $meta.packages | Sort-Object name,version) {
@@ -47,7 +48,7 @@ foreach ($pkg in $meta.packages | Sort-Object name,version) {
 Compress-Archive -Path "$stage/*" -DestinationPath dist/PersonalCinema-Portable-x64.zip -Force
 $compiler = Join-Path ${env:ProgramFiles(x86)} 'NSIS/makensis.exe'
 if (!(Test-Path $compiler)) {$compiler = (Get-Command makensis.exe).Source}
-$files = @('PersonalCinema.exe','libmpv-2.dll','README.md','LICENSE','ThirdParty.txt')
+$files = @('PersonalCinema.exe','libmpv-2.dll','vulkan-1.dll','README.md','LICENSE','ThirdParty.txt')
 foreach ($file in $files) {
     $payload = Get-Item -LiteralPath (Join-Path $stage $file)
     if (!$payload.Length) {throw "Empty payload $file"}
