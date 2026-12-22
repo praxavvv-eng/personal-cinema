@@ -1,3 +1,5 @@
 pub mod ipc;
-pub mod shell_app;
 pub mod metadata;
+pub mod shell_app;
+
+mod credentials;

@@ -1,8 +1,7 @@
-
 use crate::{
     queue::{PlaybackQueue, QueueItem},
-    PlaybackState, PlayerAudioDevice, PlayerCommand, PlayerEvent, PlayerQueueEntry,
-    PlayerSnapshot, SharedSnapshot,
+    PlaybackState, PlayerAudioDevice, PlayerCommand, PlayerEvent, PlayerQueueEntry, PlayerSnapshot,
+    SharedSnapshot,
 };
 use crossbeam_channel::{unbounded, Receiver, Sender};
 use libmpv2::{events::Event, Format, Mpv};
@@ -19,11 +18,19 @@ use std::{
 
 #[derive(Clone, Copy)]
 enum PendingSeekTarget {
-    Absolute { seconds: f64, exact: bool },
+    Absolute {
+        seconds: f64,
+        exact: bool,
+    },
     #[allow(dead_code)]
-    Relative { seconds: f64 },
+    Relative {
+        seconds: f64,
+    },
     /// Button, keyboard, and intro skips track the target until the seek settles.
-    SkipAbsolute { seconds: f64, exact: bool },
+    SkipAbsolute {
+        seconds: f64,
+        exact: bool,
+    },
 }
 
 /// Cross-platform cache root: %LOCALAPPDATA%\valor\Valor\cache on Windows,
@@ -57,12 +64,11 @@ struct SeekCoalesceSlot {
     shutdown: bool,
 }
 
-
 struct TrackChange {
-    token:u64,
-    started:Instant,
-    label:&'static str,
-    finished:Option<(Instant,bool)>,
+    token: u64,
+    started: Instant,
+    label: &'static str,
+    finished: Option<(Instant, bool)>,
 }
 
 pub struct PlayerService {
@@ -136,7 +142,7 @@ struct PlayerCore {
     /// Media time / quality to restore when retrying a server-started
     /// (transcoded) stream whose restart failed mid-seek.
     retry_resume_secs: f64,
-paused_for_resume:bool,
+    paused_for_resume: bool,
     /// Netflix-style skip transition (see `SkipTransition`). `None` when
     /// the player is not skipping.
     skip: Option<SkipTransition>,
@@ -173,14 +179,18 @@ fn cached_seek_window(
 fn supports_random_seek(mpv: &Mpv) -> bool {
     // mpv also reports seekable for a sequential stream with a rolling cache.
     mpv.get_property::<bool>("seekable").unwrap_or(false)
-        && !mpv.get_property::<bool>("partially-seekable").unwrap_or(true)
+        && !mpv
+            .get_property::<bool>("partially-seekable")
+            .unwrap_or(true)
 }
 
 impl PlayerService {
     pub fn with_frame_notifications(wake: impl Fn() + Send + 'static) -> Self {
         let (tx, rx) = crossbeam_channel::bounded(1);
         std::thread::spawn(move || {
-            while rx.recv().is_ok() { wake(); }
+            while rx.recv().is_ok() {
+                wake();
+            }
         });
         Self::spawn(Some(tx))
     }
@@ -194,10 +204,10 @@ impl PlayerService {
             #[cfg(test)]
             init.set_option("ao", "null")?;
             init.set_option("terminal", false)?;
-let _=init.set_option("ytdl",false);
-let _=init.set_option("load-scripts",false);
-let _=init.set_option("access-references",false);
-let _=init.set_option("demuxer-lavf-o","protocol_whitelist=file,pipe,data,crypto");
+            let _ = init.set_option("ytdl", false);
+            let _ = init.set_option("load-scripts", false);
+            let _ = init.set_option("access-references", false);
+            let _ = init.set_option("demuxer-lavf-o", "protocol_whitelist=file,pipe,data,crypto");
             // EOF must reach EndFile so the queue can advance or close.
             init.set_option("keep-open", "no")?;
             let _ = init.set_option("hwdec", "auto-safe");
@@ -247,7 +257,10 @@ let _=init.set_option("demuxer-lavf-o","protocol_whitelist=file,pipe,data,crypto
                 let icc_dir = cache_root.join("icc-cache");
                 let _ = std::fs::create_dir_all(&shader_dir);
                 let _ = std::fs::create_dir_all(&icc_dir);
-                let _ = init.set_option("gpu-shader-cache-dir", shader_dir.to_string_lossy().as_ref());
+                let _ = init.set_option(
+                    "gpu-shader-cache-dir",
+                    shader_dir.to_string_lossy().as_ref(),
+                );
                 let _ = init.set_option("icc-cache-dir", icc_dir.to_string_lossy().as_ref());
             }
             let _ = init.set_option("slang", "en,eng,English,ko,kor");
@@ -348,7 +361,7 @@ let _=init.set_option("demuxer-lavf-o","protocol_whitelist=file,pipe,data,crypto
             load_started_at: Instant::now(),
             ever_loaded: false,
             retry_resume_secs: 0.0,
-paused_for_resume:false,
+            paused_for_resume: false,
             skip: None,
         };
         let core = Arc::new(Mutex::new(core));
@@ -378,20 +391,30 @@ paused_for_resume:false,
                     // Take the newest request only after the decoder becomes available.
                     let mut core = worker_core.lock();
                     let next = {
-                        let Ok(mut slot) = worker_slot.0.lock() else { return };
-                        if slot.shutdown { return; }
+                        let Ok(mut slot) = worker_slot.0.lock() else {
+                            return;
+                        };
+                        if slot.shutdown {
+                            return;
+                        }
                         slot.pending.take()
                     };
                     if let Some((token, target)) = next {
                         let cmd = match target {
-                            PendingSeekTarget::Absolute { seconds, exact } => {
-                                PlayerCommand::Seek { token, seconds, exact }
-                            }
+                            PendingSeekTarget::Absolute { seconds, exact } => PlayerCommand::Seek {
+                                token,
+                                seconds,
+                                exact,
+                            },
                             PendingSeekTarget::Relative { seconds } => {
                                 PlayerCommand::SeekRel { token, seconds }
                             }
                             PendingSeekTarget::SkipAbsolute { seconds, exact } => {
-                                PlayerCommand::Skip { token, seconds, exact }
+                                PlayerCommand::Skip {
+                                    token,
+                                    seconds,
+                                    exact,
+                                }
                             }
                         };
                         let _ = core.handle_command(cmd);
@@ -400,20 +423,27 @@ paused_for_resume:false,
             });
         // Serialize mpv track operations away from the render thread. A slow
         // demuxer must not block the UI while it changes its selected streams.
-        let (track_tx, track_rx) = std::sync::mpsc::channel::<(PlayerCommand, Arc<Mutex<TrackChange>>)>();
+        let (track_tx, track_rx) =
+            std::sync::mpsc::channel::<(PlayerCommand, Arc<Mutex<TrackChange>>)>();
         let decoder = Arc::downgrade(&core);
-        let _ = std::thread::Builder::new().name("valor-tracks".into()).spawn(move || {
-            while let Ok((cmd, state)) = track_rx.recv() {
-                let Some(core) = decoder.upgrade() else {break};
-                let mut core = core.lock();
-                if state.lock().token != core.token {state.lock().finished=Some((Instant::now(),false));continue}
-                let result = core.handle_command(cmd);
-                core.last_tracks = Instant::now() - Duration::from_millis(260);
-                state.lock().finished = Some((Instant::now(), result.is_ok()));
-            }
-        });
+        let _ = std::thread::Builder::new()
+            .name("valor-tracks".into())
+            .spawn(move || {
+                while let Ok((cmd, state)) = track_rx.recv() {
+                    let Some(core) = decoder.upgrade() else { break };
+                    let mut core = core.lock();
+                    if state.lock().token != core.token {
+                        state.lock().finished = Some((Instant::now(), false));
+                        continue;
+                    }
+                    let result = core.handle_command(cmd);
+                    core.last_tracks = Instant::now() - Duration::from_millis(260);
+                    state.lock().finished = Some((Instant::now(), result.is_ok()));
+                }
+            });
         Self {
-            track_tx, track_status:Mutex::new(None),
+            track_tx,
+            track_status: Mutex::new(None),
             open_generation: Arc::new(AtomicU64::new(0)),
             core,
             events,
@@ -423,26 +453,36 @@ paused_for_resume:false,
         }
     }
 
-    pub fn track_feedback(&self,token:u64,waiting:bool)->Option<(&'static str,bool)> {
-        let mut slot=self.track_status.lock();
-        let status=slot.as_ref()?.lock();
-        if status.token==token {
+    pub fn track_feedback(&self, token: u64, waiting: bool) -> Option<(&'static str, bool)> {
+        let mut slot = self.track_status.lock();
+        let status = slot.as_ref()?.lock();
+        if status.token == token {
             match status.finished {
-                None => return Some((status.label,true)),
-                Some((at,false)) if at.elapsed()<Duration::from_secs(3)=>return Some(("Track unavailable",false)),
-                Some((_,true)) if waiting || status.started.elapsed()<Duration::from_millis(350)=>return Some((status.label,true)),
-                _=>{}
+                None => return Some((status.label, true)),
+                Some((at, false)) if at.elapsed() < Duration::from_secs(3) => {
+                    return Some(("Track unavailable", false))
+                }
+                Some((_, true))
+                    if waiting || status.started.elapsed() < Duration::from_millis(350) =>
+                {
+                    return Some((status.label, true))
+                }
+                _ => {}
             }
         }
         drop(status);
-        *slot=None;
+        *slot = None;
         None
     }
 
     pub fn send(&self, command: PlayerCommand) -> Result<(), String> {
-        if matches!(&command, PlayerCommand::Seek { .. } | PlayerCommand::SeekRel { .. }
-            | PlayerCommand::Skip { .. } | PlayerCommand::SkipRel { .. })
-            && self.snapshot.read().seek_blocked
+        if matches!(
+            &command,
+            PlayerCommand::Seek { .. }
+                | PlayerCommand::SeekRel { .. }
+                | PlayerCommand::Skip { .. }
+                | PlayerCommand::SkipRel { .. }
+        ) && self.snapshot.read().seek_blocked
         {
             return Ok(());
         }
@@ -455,23 +495,33 @@ paused_for_resume:false,
                 server_started,
             } => {
                 let generation = self.open_generation.clone();
-                let ticket = generation.fetch_add(1, AtomicOrdering::AcqRel).wrapping_add(1);
+                let ticket = generation
+                    .fetch_add(1, AtomicOrdering::AcqRel)
+                    .wrapping_add(1);
                 if let Some(path) = paths.get(start_index).cloned() {
                     let title = if is_remote_stream_path(&path) {
                         clean_remote_media_title(&display_name_from_url(&path.to_string_lossy()))
                     } else {
-                        path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+                        path.file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_default()
                     };
                     let mut snap = self.snapshot.write();
                     snap.state = PlaybackState::Loading;
                     snap.error_message = None;
                     snap.seek_blocked = is_remote_stream_path(&path);
-                    snap.buffered_seek = None; snap.ram_ranges.clear(); snap.disk_ranges.clear();
+                    snap.buffered_seek = None;
+                    snap.ram_ranges.clear();
+                    snap.disk_ranges.clear();
                     snap.path = Some(path);
                     snap.title = Some(title);
                     snap.position_secs = start_position_secs.max(0.0);
                     snap.duration_secs = 0.0;
-                    snap.start_offset_secs = if server_started { start_position_secs.max(0.0) } else { 0.0 };
+                    snap.start_offset_secs = if server_started {
+                        start_position_secs.max(0.0)
+                    } else {
+                        0.0
+                    };
                     snap.server_started_stream = server_started;
                     snap.tracks.clear();
                 }
@@ -485,7 +535,9 @@ paused_for_resume:false,
                     .name("valor-player-open".into())
                     .spawn(move || {
                         let mut core = core.lock();
-                        if generation.load(AtomicOrdering::Acquire) != ticket { return; }
+                        if generation.load(AtomicOrdering::Acquire) != ticket {
+                            return;
+                        }
                         let result = core.handle_command(PlayerCommand::Open {
                             paths,
                             start_index,
@@ -505,7 +557,11 @@ paused_for_resume:false,
                     .map_err(|e| e.to_string())?;
                 Ok(())
             }
-            PlayerCommand::Seek { token, seconds, exact } => {
+            PlayerCommand::Seek {
+                token,
+                seconds,
+                exact,
+            } => {
                 let target = {
                     let mut snap = self.snapshot.write();
                     if snap.token == token {
@@ -522,7 +578,13 @@ paused_for_resume:false,
                 *self.seek_guard.lock() = Some((token, target, Instant::now()));
                 let (lock, cv) = &*self.seek_slot;
                 if let Ok(mut guard) = lock.lock() {
-                    guard.pending = Some((token, PendingSeekTarget::Absolute { seconds: target, exact }));
+                    guard.pending = Some((
+                        token,
+                        PendingSeekTarget::Absolute {
+                            seconds: target,
+                            exact,
+                        },
+                    ));
                     cv.notify_one();
                 }
                 Ok(())
@@ -550,12 +612,22 @@ paused_for_resume:false,
                 *self.seek_guard.lock() = Some((token, target, Instant::now()));
                 let (lock, cv) = &*self.seek_slot;
                 if let Ok(mut guard) = lock.lock() {
-                    guard.pending = Some((token, PendingSeekTarget::Absolute { seconds: target, exact: false }));
+                    guard.pending = Some((
+                        token,
+                        PendingSeekTarget::Absolute {
+                            seconds: target,
+                            exact: false,
+                        },
+                    ));
                     cv.notify_one();
                 }
                 Ok(())
             }
-            PlayerCommand::Skip { token, seconds, exact } => {
+            PlayerCommand::Skip {
+                token,
+                seconds,
+                exact,
+            } => {
                 let target = {
                     let mut snap = self.snapshot.write();
                     if snap.token == token {
@@ -574,7 +646,13 @@ paused_for_resume:false,
                 *self.seek_guard.lock() = Some((token, target, Instant::now()));
                 let (lock, cv) = &*self.seek_slot;
                 if let Ok(mut guard) = lock.lock() {
-                    guard.pending = Some((token, PendingSeekTarget::SkipAbsolute { seconds: target, exact }));
+                    guard.pending = Some((
+                        token,
+                        PendingSeekTarget::SkipAbsolute {
+                            seconds: target,
+                            exact,
+                        },
+                    ));
                     cv.notify_one();
                 }
                 Ok(())
@@ -603,16 +681,27 @@ paused_for_resume:false,
                 *self.seek_guard.lock() = Some((token, target, Instant::now()));
                 let (lock, cv) = &*self.seek_slot;
                 if let Ok(mut guard) = lock.lock() {
-                    guard.pending = Some((token, PendingSeekTarget::SkipAbsolute { seconds: target, exact: false }));
+                    guard.pending = Some((
+                        token,
+                        PendingSeekTarget::SkipAbsolute {
+                            seconds: target,
+                            exact: false,
+                        },
+                    ));
                     cv.notify_one();
                 }
                 Ok(())
             }
             PlayerCommand::Stop { .. } | PlayerCommand::Shutdown => {
                 if let PlayerCommand::Stop { token } = &command {
-                    if *token != self.snapshot.read().token {return Ok(());}
+                    if *token != self.snapshot.read().token {
+                        return Ok(());
+                    }
                 }
-                let ticket = self.open_generation.fetch_add(1, AtomicOrdering::AcqRel).wrapping_add(1);
+                let ticket = self
+                    .open_generation
+                    .fetch_add(1, AtomicOrdering::AcqRel)
+                    .wrapping_add(1);
                 *self.seek_guard.lock() = None;
                 self.snapshot.write().seek_in_progress = false;
                 let (lock, cv) = &*self.seek_slot;
@@ -629,27 +718,45 @@ paused_for_resume:false,
                     *self.snapshot.write() = PlayerSnapshot::default();
                     let core = self.core.clone();
                     let generation = self.open_generation.clone();
-                    std::thread::Builder::new().name("valor-stop".into()).spawn(move || {
-                        let mut core = core.lock();
-                        if generation.load(AtomicOrdering::Acquire) == ticket {
-                            let token = core.token;
-                            let _ = core.handle_command(PlayerCommand::Stop {token});
-                        }
-                    }).map_err(|e|e.to_string())?;
+                    std::thread::Builder::new()
+                        .name("valor-stop".into())
+                        .spawn(move || {
+                            let mut core = core.lock();
+                            if generation.load(AtomicOrdering::Acquire) == ticket {
+                                let token = core.token;
+                                let _ = core.handle_command(PlayerCommand::Stop { token });
+                            }
+                        })
+                        .map_err(|e| e.to_string())?;
                     return Ok(());
                 }
                 self.core.lock().handle_command(command)
             }
-            cmd @ (PlayerCommand::SelectTrack {..} | PlayerCommand::DisableSubtitles {..} | PlayerCommand::LoadSubtitle {..}) => {
-                let (token,label)=match &cmd {
-                    PlayerCommand::SelectTrack{token,kind,..} if kind=="audio" => (*token,"Switching audio…"),
-                    PlayerCommand::SelectTrack{token,..}|PlayerCommand::DisableSubtitles{token}|PlayerCommand::LoadSubtitle{token,..} => (*token,"Updating subtitles…"),
-                    _=>unreachable!()
+            cmd @ (PlayerCommand::SelectTrack { .. }
+            | PlayerCommand::DisableSubtitles { .. }
+            | PlayerCommand::LoadSubtitle { .. }) => {
+                let (token, label) = match &cmd {
+                    PlayerCommand::SelectTrack { token, kind, .. } if kind == "audio" => {
+                        (*token, "Switching audio…")
+                    }
+                    PlayerCommand::SelectTrack { token, .. }
+                    | PlayerCommand::DisableSubtitles { token }
+                    | PlayerCommand::LoadSubtitle { token, .. } => (*token, "Updating subtitles…"),
+                    _ => unreachable!(),
                 };
-                if self.snapshot.read().token!=token {return Ok(())}
-                let state=Arc::new(Mutex::new(TrackChange{token,started:Instant::now(),label,finished:None}));
-                self.track_tx.send((cmd,state.clone())).map_err(|_|"Track service unavailable".to_owned())?;
-                *self.track_status.lock()=Some(state);
+                if self.snapshot.read().token != token {
+                    return Ok(());
+                }
+                let state = Arc::new(Mutex::new(TrackChange {
+                    token,
+                    started: Instant::now(),
+                    label,
+                    finished: None,
+                }));
+                self.track_tx
+                    .send((cmd, state.clone()))
+                    .map_err(|_| "Track service unavailable".to_owned())?;
+                *self.track_status.lock() = Some(state);
                 Ok(())
             }
             other => self.core.lock().handle_command(other),
@@ -657,7 +764,9 @@ paused_for_resume:false,
     }
 
     pub fn pump(&self) {
-        if let Some(mut core) = self.core.try_lock() { core.pump(); }
+        if let Some(mut core) = self.core.try_lock() {
+            core.pump();
+        }
     }
 
     pub fn events(&self) -> &Receiver<PlayerEvent> {
@@ -728,9 +837,19 @@ impl Drop for PlayerService {
 
 impl RenderBridge {
     /// A busy decoder leaves the caller's previous framebuffer untouched.
-    pub fn render_frame(&self, fbo: i32, width: i32, height: i32, cached: bool) -> Result<bool, String> {
-        if width <= 0 || height <= 0 { return Ok(false); }
-        let Some(mut core) = self.core.try_lock() else { return Ok(false) };
+    pub fn render_frame(
+        &self,
+        fbo: i32,
+        width: i32,
+        height: i32,
+        cached: bool,
+    ) -> Result<bool, String> {
+        if width <= 0 || height <= 0 {
+            return Ok(false);
+        }
+        let Some(mut core) = self.core.try_lock() else {
+            return Ok(false);
+        };
         core.render_frame(fbo, width, height, cached)
     }
 }
@@ -784,7 +903,9 @@ impl PlayerCore {
                     .enumerate()
                     .map(|(index, path)| {
                         let title = if is_remote_stream_path(&path) {
-                            clean_remote_media_title(&display_name_from_url(&path.to_string_lossy()))
+                            clean_remote_media_title(&display_name_from_url(
+                                &path.to_string_lossy(),
+                            ))
                         } else {
                             path.file_name()
                                 .map(|name| name.to_string_lossy().into_owned())
@@ -814,9 +935,7 @@ impl PlayerCore {
                         state: PlaybackState::Error,
                         path: Some(path.clone()),
                         title: Some(title),
-                        error_message: Some(
-                            "That file or stream could not be found.".into(),
-                        ),
+                        error_message: Some("That file or stream could not be found.".into()),
                         ..PlayerSnapshot::default()
                     };
                     let _ = self.event_tx.send(PlayerEvent::LoadFailed {
@@ -826,7 +945,11 @@ impl PlayerCore {
                         recoverable: true,
                     });
                 } else {
-                    self.start_offset_secs = if server_started { start_position_secs.max(0.0) } else { 0.0 };
+                    self.start_offset_secs = if server_started {
+                        start_position_secs.max(0.0)
+                    } else {
+                        0.0
+                    };
                     self.server_started_stream = server_started;
                     // Original/direct streams ignore `t` server-side, so the
                     // client must apply the resume seek after FileLoaded;
@@ -893,9 +1016,12 @@ impl PlayerCore {
             }
             PlayerCommand::Play { token } if token == active_token => {
                 let mpv = self.mpv()?;
-                mpv.set_property("pause", false).map_err(|e| e.to_string())?;
+                mpv.set_property("pause", false)
+                    .map_err(|e| e.to_string())?;
                 self.refresh_frame = true;
-                if let Some(tx) = &self.repaint { let _ = tx.try_send(()); }
+                if let Some(tx) = &self.repaint {
+                    let _ = tx.try_send(());
+                }
                 self.snapshot.write().state = PlaybackState::Playing;
                 let _ = self.event_tx.send(PlayerEvent::StateChanged {
                     token,
@@ -906,7 +1032,9 @@ impl PlayerCore {
                 let mpv = self.mpv()?;
                 mpv.set_property("pause", true).map_err(|e| e.to_string())?;
                 self.refresh_frame = true;
-                if let Some(tx) = &self.repaint { let _ = tx.try_send(()); }
+                if let Some(tx) = &self.repaint {
+                    let _ = tx.try_send(());
+                }
                 self.snapshot.write().state = PlaybackState::Paused;
                 let _ = self.event_tx.send(PlayerEvent::StateChanged {
                     token,
@@ -924,7 +1052,9 @@ impl PlayerCore {
                     PlaybackState::Playing
                 };
                 self.refresh_frame = true;
-                if let Some(tx) = &self.repaint { let _ = tx.try_send(()); }
+                if let Some(tx) = &self.repaint {
+                    let _ = tx.try_send(());
+                }
                 self.snapshot.write().state = new_state;
                 let _ = self.event_tx.send(PlayerEvent::StateChanged {
                     token,
@@ -934,7 +1064,9 @@ impl PlayerCore {
             // The UI clears its snapshot before the stop worker gets the lock.
             // Only the decoder still owns the token of the playing item.
             PlayerCommand::Stop { token } if token == self.token => {
-                let _ = self.mpv().and_then(|m| m.command("stop", &[]).map_err(|e|e.to_string()));
+                let _ = self
+                    .mpv()
+                    .and_then(|m| m.command("stop", &[]).map_err(|e| e.to_string()));
                 self.pending_restart_secs = None;
                 self.pending_seek_secs = 0.;
                 self.skip = None;
@@ -964,7 +1096,11 @@ impl PlayerCore {
                         "seek",
                         &[
                             &seconds.to_string(),
-                            if exact { "absolute+exact" } else { "absolute+keyframes" },
+                            if exact {
+                                "absolute+exact"
+                            } else {
+                                "absolute+keyframes"
+                            },
                         ],
                     )
                     .map_err(|e| e.to_string())?;
@@ -1050,13 +1186,19 @@ impl PlayerCore {
                     "sub" => "sid",
                     _ => return Ok(()),
                 };
-                if self.snapshot.read().tracks.iter().any(|t|t.kind==kind && t.id==id && t.selected) {
+                if self
+                    .snapshot
+                    .read()
+                    .tracks
+                    .iter()
+                    .any(|t| t.kind == kind && t.id == id && t.selected)
+                {
                     return Ok(());
                 }
                 let mpv = self.mpv()?;
                 mpv.set_property(property, id as i64)
                     .or_else(|_| mpv.set_property(property, id.to_string()))
-                    .map_err(|e|e.to_string())?;
+                    .map_err(|e| e.to_string())?;
                 if property == "sid" {
                     self.auto_sub_resolved_path = self.active_path.clone();
                     self.user_sub_track_id = Some(id);
@@ -1087,8 +1229,7 @@ impl PlayerCore {
                 self.user_subs_off = true;
                 let mpv = self.mpv()?;
                 let _ = mpv.set_property("sub-visibility", false);
-                mpv.set_property("sid", "no")
-                    .map_err(|e| e.to_string())?;
+                mpv.set_property("sid", "no").map_err(|e| e.to_string())?;
                 let mut snap = self.snapshot.write();
                 for t in &mut snap.tracks {
                     if t.kind == "sub" {
@@ -1132,7 +1273,9 @@ impl PlayerCore {
                 hdr_boost,
             } if token == active_token => {
                 let next = if enabled {
-                    (lighting, shadows, contrast, sharpness, vibrance, hue, deband, hdr_boost)
+                    (
+                        lighting, shadows, contrast, sharpness, vibrance, hue, deband, hdr_boost,
+                    )
                 } else {
                     (0, 0, 0, 0, 0, 0, false, 0)
                 };
@@ -1168,10 +1311,8 @@ impl PlayerCore {
                                 "hdr-contrast-recovery",
                                 0.3_f64 + (next.7 as f64 / 100.0) * 0.5,
                             );
-                            let _ = mpv.set_property(
-                                "target-peak",
-                                200.0_f64 + (next.7 as f64) * 3.0,
-                            );
+                            let _ =
+                                mpv.set_property("target-peak", 200.0_f64 + (next.7 as f64) * 3.0);
                         } else {
                             let _ = mpv.set_property("inverse-tone-mapping", "no");
                             let _ = mpv.set_property("tone-mapping", "bt.2446a");
@@ -1184,10 +1325,7 @@ impl PlayerCore {
                             "hdr-contrast-recovery",
                             0.3_f64 + (next.7 as f64 / 100.0) * 0.5,
                         );
-                        let _ = mpv.set_property(
-                            "target-peak",
-                            200.0_f64 + (next.7 as f64) * 3.0,
-                        );
+                        let _ = mpv.set_property("target-peak", 200.0_f64 + (next.7 as f64) * 3.0);
                     }
                 }
                 self.last_picture = next;
@@ -1207,19 +1345,27 @@ impl PlayerCore {
                 self.snapshot.write().zoom_to_fill = enabled;
             }
             PlayerCommand::SetAudioDelay { token, secs } if token == active_token => {
-                let _ = self.mpv()?.set_property("audio-delay", secs.clamp(-10.0, 10.0));
+                let _ = self
+                    .mpv()?
+                    .set_property("audio-delay", secs.clamp(-10.0, 10.0));
             }
             PlayerCommand::SetSubDelay { token, secs } if token == active_token => {
-                let _ = self.mpv()?.set_property("sub-delay", secs.clamp(-30.0, 30.0));
+                let _ = self
+                    .mpv()?
+                    .set_property("sub-delay", secs.clamp(-30.0, 30.0));
             }
             PlayerCommand::SetAudioBoostPreset { token, preset } if token == active_token => {
                 if let Ok(mpv) = self.mpv() {
                     let _ = mpv.command("af", &["remove", "@boost"]);
                     let chain = match preset.as_str() {
                         "light" => "@boost:lavfi=[dynaudnorm=f=100:g=11:b=1]",
-                        "standard" => "@boost:lavfi=[volume=12dB,dynaudnorm=f=100:g=11:b=1,volume=-12dB]",
+                        "standard" => {
+                            "@boost:lavfi=[volume=12dB,dynaudnorm=f=100:g=11:b=1,volume=-12dB]"
+                        }
                         "dynamic" => "@boost:lavfi=[volume=12dB,acompressor,volume=-12dB]",
-                        "night" => "@boost:lavfi=[volume=12dB,loudnorm=I=-16:TP=-1.5:LRA=11,volume=-12dB]",
+                        "night" => {
+                            "@boost:lavfi=[volume=12dB,loudnorm=I=-16:TP=-1.5:LRA=11,volume=-12dB]"
+                        }
                         _ => "",
                     };
                     if !chain.is_empty() {
@@ -1263,7 +1409,11 @@ impl PlayerCore {
                 if let Ok(mpv) = self.mpv() {
                     let _ = mpv.set_property(
                         "video-aspect-override",
-                        if aspect == "auto" { "-1" } else { aspect.as_str() },
+                        if aspect == "auto" {
+                            "-1"
+                        } else {
+                            aspect.as_str()
+                        },
                     );
                     let _ = mpv.set_property("video-zoom", zoom.clamp(-1.0, 2.0));
                     let _ = mpv.set_property("panscan", panscan.clamp(0.0, 1.0));
@@ -1362,7 +1512,10 @@ impl PlayerCore {
                             let y = (vh - ch).max(0) / 2;
                             let spec = format!("{cw}x{ch}+{x}+{y}");
                             if mpv.set_property("video-crop", spec.as_str()).is_err() {
-                                let _ = mpv.set_property("video-aspect-override", format!("{r:.4}").as_str());
+                                let _ = mpv.set_property(
+                                    "video-aspect-override",
+                                    format!("{r:.4}").as_str(),
+                                );
                             }
                         } else {
                             let _ = mpv.set_property("panscan", 1.0_f64);
@@ -1564,7 +1717,9 @@ impl PlayerCore {
     }
 
     fn cancel_deferred_resume(&mut self) {
-        if self.pending_seek_secs <= 0. { return; }
+        if self.pending_seek_secs <= 0. {
+            return;
+        }
         self.pending_seek_secs = 0.;
         if std::mem::take(&mut self.paused_for_resume) {
             if let Some(mpv) = self.mpv.as_mut() {
@@ -1584,9 +1739,18 @@ impl PlayerCore {
             snap.seek_in_progress = true;
             target
         };
-        let mode = if exact || self.snapshot.read().buffered_seek.is_some() { "absolute+exact" } else { "absolute+keyframes" };
-        let issued = self.mpv().is_ok_and(|mpv| mpv.command("seek", &[&target.to_string(), mode]).is_ok());
-        self.skip = issued.then(|| SkipTransition { token: self.token, started_at: Instant::now() });
+        let mode = if exact || self.snapshot.read().buffered_seek.is_some() {
+            "absolute+exact"
+        } else {
+            "absolute+keyframes"
+        };
+        let issued = self
+            .mpv()
+            .is_ok_and(|mpv| mpv.command("seek", &[&target.to_string(), mode]).is_ok());
+        self.skip = issued.then(|| SkipTransition {
+            token: self.token,
+            started_at: Instant::now(),
+        });
         if !issued {
             self.snapshot.write().seek_in_progress = false;
             *self.seek_guard.lock() = None;
@@ -1595,8 +1759,13 @@ impl PlayerCore {
 
     fn advance_skip(&mut self) {
         let Some(skip) = &self.skip else { return };
-        if skip.token == self.token && skip.started_at.elapsed().as_secs() < 2
-            && self.mpv.as_ref().is_some_and(|mpv| mpv.get_property::<bool>("seeking").unwrap_or(false)) {
+        if skip.token == self.token
+            && skip.started_at.elapsed().as_secs() < 2
+            && self
+                .mpv
+                .as_ref()
+                .is_some_and(|mpv| mpv.get_property::<bool>("seeking").unwrap_or(false))
+        {
             return;
         }
         self.skip = None;
@@ -1605,7 +1774,9 @@ impl PlayerCore {
     }
 
     fn retry_now(&mut self) {
-        let Some(current) = self.active_path.clone() else { return };
+        let Some(current) = self.active_path.clone() else {
+            return;
+        };
         self.next_retry_at = None;
         self.load_started_at = Instant::now();
         self.ever_loaded = false;
@@ -1613,43 +1784,47 @@ impl PlayerCore {
         let sub_lang = self.preferred_sub_lang.clone();
         let subs_on = self.subtitles_enabled;
         let audio_dev = self.preferred_audio_device.clone();
-            self.pending_seek_secs = self.snapshot.read().position_secs.max(self.pending_seek_secs);
-            {
-                let mut snap = self.snapshot.write();
-                snap.state = PlaybackState::Loading;
-                snap.retry_in_progress = true;
-                snap.retry_count = self.retry_count;
-                snap.next_retry_at_ms = 0;
-                snap.error_message = None;
-            }
-            let _ = self.event_tx.send(PlayerEvent::StateChanged {
-                token: self.token,
-                state: PlaybackState::Loading,
-            });
-            let retry_token = self.token_for_retry();
-            let PlayerCore {
-                mpv,
-                active_path,
-                snapshot,
-                event_tx,
-                ..
-            } = self;
-            let _ = load_path(
-                match mpv.as_mut() {
-                    Some(m) => m,
-                    None => return,
-                },
-                active_path,
-                snapshot,
-                event_tx,
-                retry_token,
-                current,
-                self.pending_seek_secs,
-                &audio_lang,
-                &sub_lang,
-                subs_on,
-                &audio_dev,
-            );
+        self.pending_seek_secs = self
+            .snapshot
+            .read()
+            .position_secs
+            .max(self.pending_seek_secs);
+        {
+            let mut snap = self.snapshot.write();
+            snap.state = PlaybackState::Loading;
+            snap.retry_in_progress = true;
+            snap.retry_count = self.retry_count;
+            snap.next_retry_at_ms = 0;
+            snap.error_message = None;
+        }
+        let _ = self.event_tx.send(PlayerEvent::StateChanged {
+            token: self.token,
+            state: PlaybackState::Loading,
+        });
+        let retry_token = self.token_for_retry();
+        let PlayerCore {
+            mpv,
+            active_path,
+            snapshot,
+            event_tx,
+            ..
+        } = self;
+        let _ = load_path(
+            match mpv.as_mut() {
+                Some(m) => m,
+                None => return,
+            },
+            active_path,
+            snapshot,
+            event_tx,
+            retry_token,
+            current,
+            self.pending_seek_secs,
+            &audio_lang,
+            &sub_lang,
+            subs_on,
+            &audio_dev,
+        );
     }
 
     fn token_for_retry(&self) -> u64 {
@@ -1662,15 +1837,19 @@ impl PlayerCore {
     /// friendly, recoverable error. Already-loaded playback that ends in
     /// an error mid-stream is treated as a failure too (the stream died).
     fn handle_load_failure(&mut self, mpv_code: i32, detail: &str) {
-        let Some(path) = self.active_path.clone() else { return };
+        let Some(path) = self.active_path.clone() else {
+            return;
+        };
         // A retry is already scheduled: further EndFile(ERROR) events
         // for the dead load must not consume more of the budget or
         // reset the backoff timer (mpv can emit duplicates).
         if self.next_retry_at.is_some() {
             return;
         }
-let issue: Option<&str> = None;
-        let friendly = issue.map(str::to_owned).unwrap_or_else(|| friendly_load_error(mpv_code, detail));
+        let issue: Option<&str> = None;
+        let friendly = issue
+            .map(str::to_owned)
+            .unwrap_or_else(|| friendly_load_error(mpv_code, detail));
         let is_remote = is_remote_stream_path(&path);
         // Format/codec problems won't fix themselves; surface them at
         // once instead of burning retries (manual Retry still works).
@@ -1843,7 +2022,9 @@ let issue: Option<&str> = None;
                 None => break,
             };
             // Drain late decoder events without reopening a stopped player.
-            if self.active_path.is_none() { continue; }
+            if self.active_path.is_none() {
+                continue;
+            }
             match event {
                 Event::FileLoaded => {
                     self.last_meter_miss = None;
@@ -1875,7 +2056,10 @@ let issue: Option<&str> = None;
                             let _ = mpv.set_property("sid", sid);
                         }
                     }
-                    let seek_blocked = self.active_path.as_deref().is_some_and(is_remote_stream_path)
+                    let seek_blocked = self
+                        .active_path
+                        .as_deref()
+                        .is_some_and(is_remote_stream_path)
                         && !self.server_started_stream
                         && !self.mpv.as_ref().is_some_and(supports_random_seek);
                     // Sequential sources expose their packet window after FileLoaded.
@@ -1893,13 +2077,16 @@ let issue: Option<&str> = None;
                             }
                         }
                     }
-let restore:Option<(bool,f64)>=None;
+                    let restore: Option<(bool, f64)> = None;
                     let paused = restore.is_some_and(|v| v.0);
                     let waiting_for_resume = self.pending_seek_secs > 0. && !paused;
                     self.paused_for_resume = waiting_for_resume;
                     if let Some(mpv) = self.mpv.as_mut() {
-                        if let Some((_,speed))=restore {let _=mpv.set_property("speed",speed);}
-                        if let Err(error) = mpv.set_property("pause", paused || waiting_for_resume) {
+                        if let Some((_, speed)) = restore {
+                            let _ = mpv.set_property("speed", speed);
+                        }
+                        if let Err(error) = mpv.set_property("pause", paused || waiting_for_resume)
+                        {
                             let _ = self.event_tx.send(PlayerEvent::Fatal(format!(
                                 "Could not start playback: {error}"
                             )));
@@ -1910,14 +2097,8 @@ let restore:Option<(bool,f64)>=None;
                         .as_deref()
                         .filter(|p| is_remote_stream_path(p))
                         .and_then(|_| self.mpv.as_ref())
-                        .and_then(|mpv| {
-                            read_mpv_remote_title(mpv, self.active_path.as_deref())
-                        });
-                    let chapters = self
-                        .mpv
-                        .as_ref()
-                        .map(read_chapters)
-                        .unwrap_or_default();
+                        .and_then(|mpv| read_mpv_remote_title(mpv, self.active_path.as_deref()));
+                    let chapters = self.mpv.as_ref().map(read_chapters).unwrap_or_default();
                     let file_size_bytes = self
                         .active_path
                         .as_ref()
@@ -1928,11 +2109,17 @@ let restore:Option<(bool,f64)>=None;
                     let mut updated_item_title = None;
                     {
                         let mut snapshot = self.snapshot.write();
-                        snapshot.state = if paused { PlaybackState::Paused } else { PlaybackState::Playing };
+                        snapshot.state = if paused {
+                            PlaybackState::Paused
+                        } else {
+                            PlaybackState::Playing
+                        };
                         snapshot.token = self.token;
                         snapshot.start_offset_secs = self.start_offset_secs;
                         snapshot.seek_blocked = seek_blocked;
-                        snapshot.buffered_seek = None; snapshot.ram_ranges.clear(); snapshot.disk_ranges.clear();
+                        snapshot.buffered_seek = None;
+                        snapshot.ram_ranges.clear();
+                        snapshot.disk_ranges.clear();
                         snapshot.server_started_stream = self.server_started_stream;
                         snapshot.chapters = chapters;
                         snapshot.file_size_bytes = file_size_bytes;
@@ -1957,7 +2144,9 @@ let restore:Option<(bool,f64)>=None;
                             state: snapshot.state,
                         });
                     }
-                    if let (Some(path), Some(title)) = (self.active_path.clone(), updated_item_title) {
+                    if let (Some(path), Some(title)) =
+                        (self.active_path.clone(), updated_item_title)
+                    {
                         let _ = self.event_tx.send(PlayerEvent::ItemChanged {
                             token: self.token,
                             path,
@@ -1966,10 +2155,20 @@ let restore:Option<(bool,f64)>=None;
                     }
                 }
                 Event::PlaybackRestart => {
-                    let paused = self.mpv.as_ref().is_some_and(|mpv| mpv.get_property::<bool>("pause").unwrap_or(false));
-                    let state = if paused { PlaybackState::Paused } else { PlaybackState::Playing };
+                    let paused = self
+                        .mpv
+                        .as_ref()
+                        .is_some_and(|mpv| mpv.get_property::<bool>("pause").unwrap_or(false));
+                    let state = if paused {
+                        PlaybackState::Paused
+                    } else {
+                        PlaybackState::Playing
+                    };
                     self.snapshot.write().state = state;
-                    let _ = self.event_tx.send(PlayerEvent::StateChanged { token: self.token, state });
+                    let _ = self.event_tx.send(PlayerEvent::StateChanged {
+                        token: self.token,
+                        state,
+                    });
                 }
                 Event::EndFile(0) => {
                     if let Some(path) = self.active_path.clone() {
@@ -1997,7 +2196,10 @@ let restore:Option<(bool,f64)>=None;
                     const END_FILE_REASON_STOP: u32 = 2;
                     const END_FILE_REASON_QUIT: u32 = 3;
                     const END_FILE_REASON_REDIRECT: u32 = 5;
-                    if !matches!(reason, END_FILE_REASON_STOP | END_FILE_REASON_QUIT | END_FILE_REASON_REDIRECT) {
+                    if !matches!(
+                        reason,
+                        END_FILE_REASON_STOP | END_FILE_REASON_QUIT | END_FILE_REASON_REDIRECT
+                    ) {
                         let code = last_end_file_error
                             .take()
                             .unwrap_or_else(|| mpv_error_from_end_file(reason));
@@ -2045,12 +2247,19 @@ let restore:Option<(bool,f64)>=None;
                 if !skip_running && self.pending_seek_secs > 0. {
                     let target = self.pending_seek_secs;
                     let snap = self.snapshot.read();
-                    if snap.state == PlaybackState::Error { return; }
+                    if snap.state == PlaybackState::Error {
+                        return;
+                    }
                     let ready = !snap.seek_blocked
-                        && snap.buffered_seek.is_none_or(|(a, b)| (a..=b).contains(&target));
+                        && snap
+                            .buffered_seek
+                            .is_none_or(|(a, b)| (a..=b).contains(&target));
                     let finite = snap.duration_secs > 0.;
                     drop(snap);
-                    let issued = ready && mpv.command("seek", &[&target.to_string(), "absolute+exact"]).is_ok();
+                    let issued = ready
+                        && mpv
+                            .command("seek", &[&target.to_string(), "absolute+exact"])
+                            .is_ok();
                     if issued || self.load_started_at.elapsed().as_secs() >= 30 {
                         if !issued && finite {
                             // Never silently replace a saved checkpoint with playback at zero.
@@ -2061,7 +2270,10 @@ let restore:Option<(bool,f64)>=None;
                                 snap.error_message = Some(reason.clone());
                                 if let Some(path) = self.active_path.clone() {
                                     let _ = self.event_tx.send(PlayerEvent::LoadFailed {
-                                        token: self.token, path, reason, recoverable: true,
+                                        token: self.token,
+                                        path,
+                                        reason,
+                                        recoverable: true,
                                     });
                                 }
                             }
@@ -2080,7 +2292,8 @@ let restore:Option<(bool,f64)>=None;
                     if let Ok(value) = mpv.get_property::<f64>("time-pos") {
                         let position = media_position(value, self.start_offset_secs);
                         let guarded = self.seek_guard.lock().is_some();
-                        let is_seeking_prop = guarded && mpv.get_property::<bool>("seeking").unwrap_or(false);
+                        let is_seeking_prop =
+                            guarded && mpv.get_property::<bool>("seeking").unwrap_or(false);
                         let hold_guard = {
                             let mut guard = self.seek_guard.lock();
                             if let Some((gtok, gpos, gt)) = *guard {
@@ -2110,11 +2323,18 @@ let restore:Option<(bool,f64)>=None;
                 }
                 if self.last_tracks.elapsed().as_millis() >= 250 {
                     if let Ok(gamma) = mpv.get_property::<String>("video-params/gamma") {
-                        let is_hdr = matches!(gamma.as_str(), "pq" | "hlg" | "st2084" | "smpte2084" | "arib-std-b67");
+                        let is_hdr = matches!(
+                            gamma.as_str(),
+                            "pq" | "hlg" | "st2084" | "smpte2084" | "arib-std-b67"
+                        );
                         self.snapshot.write().is_hdr = is_hdr;
                     }
-                    let cm = mpv.get_property::<String>("video-params/colormatrix").unwrap_or_default();
-                    let dv_prof = mpv.get_property::<i64>("video-params/dolby-vision-profile").unwrap_or(0);
+                    let cm = mpv
+                        .get_property::<String>("video-params/colormatrix")
+                        .unwrap_or_default();
+                    let dv_prof = mpv
+                        .get_property::<i64>("video-params/dolby-vision-profile")
+                        .unwrap_or(0);
                     if (cm == "dolbyvision" || dv_prof > 0) && !self.dovi_filter_applied {
                         self.dovi_filter_applied = true;
                         let _ = mpv.set_property("hwdec", "auto-copy");
@@ -2133,7 +2353,10 @@ let restore:Option<(bool,f64)>=None;
                     if let Ok(codec) = mpv.get_property::<String>("video-codec") {
                         self.snapshot.write().video_codec = Some(codec);
                     }
-                    if let (Ok(w), Ok(h)) = (mpv.get_property::<i64>("width"), mpv.get_property::<i64>("height")) {
+                    if let (Ok(w), Ok(h)) = (
+                        mpv.get_property::<i64>("width"),
+                        mpv.get_property::<i64>("height"),
+                    ) {
                         let mut snap = self.snapshot.write();
                         snap.video_width = w;
                         snap.video_height = h;
@@ -2142,13 +2365,20 @@ let restore:Option<(bool,f64)>=None;
                         self.snapshot.write().video_fps = fps;
                     }
                     if let Ok(pix) = mpv.get_property::<String>("video-params/pixelformat") {
-                        let is_10bit = pix.contains("p010") || pix.contains("p10") || pix.contains("10le") || pix.contains("10be");
+                        let is_10bit = pix.contains("p010")
+                            || pix.contains("p10")
+                            || pix.contains("10le")
+                            || pix.contains("10be");
                         let mut snap = self.snapshot.write();
                         snap.is_10bit = is_10bit;
                         snap.pixel_format = Some(pix);
                     }
                     if let Ok(hw) = mpv.get_property::<String>("hwdec-current") {
-                        self.snapshot.write().hwdec_current = if hw.is_empty() || hw == "no" { None } else { Some(hw) };
+                        self.snapshot.write().hwdec_current = if hw.is_empty() || hw == "no" {
+                            None
+                        } else {
+                            Some(hw)
+                        };
                     }
                 }
                 if let Ok(value) = mpv.get_property::<f64>("volume") {
@@ -2162,7 +2392,10 @@ let restore:Option<(bool,f64)>=None;
                 }
                 // Some mpv builds expose no meter. Retry after a track change
                 // or delayed audio startup without polling 16 missing keys per tick.
-                if self.last_meter_miss.is_none_or(|t| t.elapsed().as_secs() >= 1) {
+                if self
+                    .last_meter_miss
+                    .is_none_or(|t| t.elapsed().as_secs() >= 1)
+                {
                     let peak = meter_peak(|key| mpv.get_property::<f64>(key).ok());
                     self.last_meter_miss = peak.is_none().then(Instant::now);
                     self.snapshot.write().audio_peak = peak.unwrap_or_default();
@@ -2176,14 +2409,22 @@ let restore:Option<(bool,f64)>=None;
                     // presses Play (pause=false) only after the buffer
                     // window is satisfied (cache-pause-wait), at which
                     // point paused-for-cache clears and we go Playing.
-                    let cache_paused = mpv.get_property::<bool>("paused-for-cache").unwrap_or(false);
+                    let cache_paused = mpv
+                        .get_property::<bool>("paused-for-cache")
+                        .unwrap_or(false);
                     let mut snap = self.snapshot.write();
                     if snap.state == PlaybackState::Playing && (paused || cache_paused) {
-                        snap.state = if cache_paused { PlaybackState::Buffering } else { PlaybackState::Paused };
+                        snap.state = if cache_paused {
+                            PlaybackState::Buffering
+                        } else {
+                            PlaybackState::Paused
+                        };
                     } else if snap.state == PlaybackState::Paused && !paused && !cache_paused {
                         snap.state = PlaybackState::Playing;
-                    } else if matches!(snap.state, PlaybackState::Buffering | PlaybackState::Loading)
-                        && self.ever_loaded
+                    } else if matches!(
+                        snap.state,
+                        PlaybackState::Buffering | PlaybackState::Loading
+                    ) && self.ever_loaded
                         && !paused
                         && !cache_paused
                     {
@@ -2198,7 +2439,9 @@ let restore:Option<(bool,f64)>=None;
                     // stomping a subtitle/audio choice made moments ago.
                     if let Some(aid) = self.user_audio_track_id {
                         if tracks.iter().any(|t| t.kind == "audio" && t.id == aid) {
-                            let audio_sel = tracks.iter().any(|t| t.kind == "audio" && t.id == aid && t.selected);
+                            let audio_sel = tracks
+                                .iter()
+                                .any(|t| t.kind == "audio" && t.id == aid && t.selected);
                             if !audio_sel {
                                 let _ = mpv.set_property("aid", aid);
                             }
@@ -2226,7 +2469,9 @@ let restore:Option<(bool,f64)>=None;
                     } else if let Some(sid) = self.user_sub_track_id {
                         if tracks.iter().any(|t| t.kind == "sub" && t.id == sid) {
                             let _ = mpv.set_property("sub-visibility", true);
-                            let sub_sel = tracks.iter().any(|t| t.kind == "sub" && t.id == sid && t.selected);
+                            let sub_sel = tracks
+                                .iter()
+                                .any(|t| t.kind == "sub" && t.id == sid && t.selected);
                             if !sub_sel {
                                 let _ = mpv.set_property("sid", sid);
                             }
@@ -2238,9 +2483,10 @@ let restore:Option<(bool,f64)>=None;
                             self.auto_sub_resolved_path = self.active_path.clone();
                         }
                     }
-                    let sub_tracks: Vec<_> = tracks.iter().filter(|t| t.kind == "sub").cloned().collect();
-                    let allow_auto_sub =
-                        self.subtitles_enabled && !self.preferred_sub_lang.eq_ignore_ascii_case("off");
+                    let sub_tracks: Vec<_> =
+                        tracks.iter().filter(|t| t.kind == "sub").cloned().collect();
+                    let allow_auto_sub = self.subtitles_enabled
+                        && !self.preferred_sub_lang.eq_ignore_ascii_case("off");
                     let not_resolved_yet = self.auto_sub_resolved_path != self.active_path;
                     if not_resolved_yet && !sub_tracks.is_empty() {
                         if allow_auto_sub {
@@ -2336,11 +2582,7 @@ let restore:Option<(bool,f64)>=None;
         ];
         let mut context = std::ptr::null_mut();
         let result = unsafe {
-            mpv_sys::mpv_render_context_create(
-                &mut context,
-                mpv.ctx.as_ptr(),
-                params.as_mut_ptr(),
-            )
+            mpv_sys::mpv_render_context_create(&mut context, mpv.ctx.as_ptr(), params.as_mut_ptr())
         };
         if result < 0 {
             return Err(format!(
@@ -2351,8 +2593,9 @@ let restore:Option<(bool,f64)>=None;
             mpv_sys::mpv_render_context_set_update_callback(
                 context,
                 Some(on_mpv_update),
-                self.repaint.as_deref().map_or(std::ptr::null_mut(), |tx|
-                    std::ptr::from_ref(tx).cast_mut().cast()),
+                self.repaint.as_deref().map_or(std::ptr::null_mut(), |tx| {
+                    std::ptr::from_ref(tx).cast_mut().cast()
+                }),
             );
         }
         let _ = mpv.set_property("vo", VIDEO_OUTPUT);
@@ -2373,7 +2616,13 @@ let restore:Option<(bool,f64)>=None;
         Ok(())
     }
 
-    fn render_frame(&mut self, fbo: i32, width: i32, height: i32, cached: bool) -> Result<bool, String> {
+    fn render_frame(
+        &mut self,
+        fbo: i32,
+        width: i32,
+        height: i32,
+        cached: bool,
+    ) -> Result<bool, String> {
         if self.mpv.is_none() {
             return Ok(false);
         }
@@ -2383,7 +2632,9 @@ let restore:Option<(bool,f64)>=None;
             .as_ref()
             .ok_or_else(|| "video render context unavailable".to_owned())?;
         let updates = unsafe { mpv_sys::mpv_render_context_update(context.as_ptr()) };
-        if cached && !self.refresh_frame && updates == 0 { return Ok(false); }
+        if cached && !self.refresh_frame && updates == 0 {
+            return Ok(false);
+        }
         let mut target = mpv_sys::mpv_opengl_fbo {
             fbo,
             w: width,
@@ -2649,9 +2900,8 @@ pub(crate) unsafe extern "C" fn mpv_get_gl_proc(
         }
 
         static OPENGL: OnceLock<usize> = OnceLock::new();
-        let module = *OPENGL.get_or_init(|| unsafe {
-            GetModuleHandleA(c"opengl32.dll".as_ptr()) as usize
-        });
+        let module =
+            *OPENGL.get_or_init(|| unsafe { GetModuleHandleA(c"opengl32.dll".as_ptr()) as usize });
         if module != 0 {
             let address = unsafe { GetProcAddress(module as *mut c_void, name) };
             if !address.is_null() {
@@ -2822,7 +3072,8 @@ fn read_audio_devices(mpv: &Mpv) -> Vec<PlayerAudioDevice> {
 fn rebase_valor_path(path: &std::path::Path, old: &str, new: &str) -> Option<PathBuf> {
     let raw = path.to_str()?;
     let rest = raw.strip_prefix(old.trim_end_matches('/'))?;
-    rest.starts_with("/api/valor/stream/").then(|| PathBuf::from(format!("{}{rest}", new.trim_end_matches('/'))))
+    rest.starts_with("/api/valor/stream/")
+        .then(|| PathBuf::from(format!("{}{rest}", new.trim_end_matches('/'))))
 }
 
 /// Rebuild a Valor Share stream URL at a new media time / quality.
@@ -2835,7 +3086,12 @@ pub fn valor_stream_url_with(url: &str, t_secs: f64, quality: Option<&str>) -> S
 /// Same as `valor_stream_url_with`, plus the measured `bw_kbps` hint the
 /// server uses when `quality=auto` to pick the first transcode height
 /// (server-side twin of the client ladder in `auto_height_for_bw`).
-pub fn valor_stream_url_with_bw(url: &str, t_secs: f64, quality: Option<&str>, bw_kbps: u32) -> String {
+pub fn valor_stream_url_with_bw(
+    url: &str,
+    t_secs: f64,
+    quality: Option<&str>,
+    bw_kbps: u32,
+) -> String {
     let (base, query) = match url.split_once('?') {
         Some((b, q)) => (b, q),
         None => (url, ""),
@@ -2845,11 +3101,22 @@ pub fn valor_stream_url_with_bw(url: &str, t_secs: f64, quality: Option<&str>, b
     }
     let mut params: Vec<String> = Vec::new();
     for pair in query.split('&') {
-        if pair.is_empty() { continue; }
+        if pair.is_empty() {
+            continue;
+        }
         let key = pair.split_once('=').map(|(k, _)| k).unwrap_or(pair);
         let key_lc = key.to_ascii_lowercase();
-        if key_lc == "t" || key_lc == "quality" || key_lc == "bw_kbps" || key_lc == "aid" || key_lc == "sid" { continue; }
-        if key_lc == "rung" && quality != Some("auto") { continue; }
+        if key_lc == "t"
+            || key_lc == "quality"
+            || key_lc == "bw_kbps"
+            || key_lc == "aid"
+            || key_lc == "sid"
+        {
+            continue;
+        }
+        if key_lc == "rung" && quality != Some("auto") {
+            continue;
+        }
         params.push(pair.to_string());
     }
     if t_secs > 0.5 {
@@ -2860,9 +3127,7 @@ pub fn valor_stream_url_with_bw(url: &str, t_secs: f64, quality: Option<&str>, b
             params.push(format!("quality={q}"));
         }
     }
-    if bw_kbps > 0
-        && params.iter().any(|p| p == "quality=auto")
-    {
+    if bw_kbps > 0 && params.iter().any(|p| p == "quality=auto") {
         params.push(format!("bw_kbps={bw_kbps}"));
     }
     if params.is_empty() {
@@ -2875,30 +3140,48 @@ pub fn valor_stream_url_with_bw(url: &str, t_secs: f64, quality: Option<&str>, b
 const AUTO_LADDER: [u32; 4] = [360, 480, 720, 1080];
 
 fn auto_ceiling(url: &str) -> u32 {
-    let src = stream_track_index_of(url, "src_h").filter(|&h| h > 0).unwrap_or(1080);
+    let src = stream_track_index_of(url, "src_h")
+        .filter(|&h| h > 0)
+        .unwrap_or(1080);
     let limit = stream_track_index_of(url, "limit_h").unwrap_or(1080);
     src.min(limit).min(1080) as u32
 }
 
 pub fn with_auto_rung(url: &str, height: u32) -> String {
-    let Some((base, query)) = url.split_once('?') else { return url.to_owned() };
-    let params = query.split('&').filter(|p| !p.starts_with("rung=")).collect::<Vec<_>>();
+    let Some((base, query)) = url.split_once('?') else {
+        return url.to_owned();
+    };
+    let params = query
+        .split('&')
+        .filter(|p| !p.starts_with("rung="))
+        .collect::<Vec<_>>();
     format!("{base}?{}&rung={height}", params.join("&"))
 }
 
 /// Share serves a file directly at native resolution. Only a server seek
 /// changes the origin of the decoded timeline.
 pub fn valor_server_started(url: &str) -> bool {
-    let Some(q) = quality_token_of(url) else { return false };
+    let Some(q) = quality_token_of(url) else {
+        return false;
+    };
     let limit = auto_ceiling(url);
-    if limit == 0 { return false; }
+    if limit == 0 {
+        return false;
+    }
     let target = if q == "auto" {
-        stream_track_index_of(url, "rung").map(|v| v as u32).unwrap_or_else(|| {
-            stream_track_index_of(url, "bw_kbps").map_or(720, |v| auto_height_for_bw(v as u32, 1080))
-        })
-    } else if let Ok(h) = q.trim_end_matches('p').parse::<u32>() { h }
-    else { return false };
-    stream_track_index_of(url, "src_h").filter(|&h| h > 0)
+        stream_track_index_of(url, "rung")
+            .map(|v| v as u32)
+            .unwrap_or_else(|| {
+                stream_track_index_of(url, "bw_kbps")
+                    .map_or(720, |v| auto_height_for_bw(v as u32, 1080))
+            })
+    } else if let Ok(h) = q.trim_end_matches('p').parse::<u32>() {
+        h
+    } else {
+        return false;
+    };
+    stream_track_index_of(url, "src_h")
+        .filter(|&h| h > 0)
         .is_none_or(|src| (target.min(limit) as usize) < src)
 }
 
@@ -2987,7 +3270,9 @@ fn stream_track_index_of(url: &str, key: &str) -> Option<usize> {
 /// and elapsed wall time is unreliable inside mpv; instead callers pass
 /// the snapshot file size + duration for direct streams. 0 = unknown.
 pub fn estimate_bw_kbps(file_size_bytes: u64, duration_secs: f64) -> u32 {
-    if file_size_bytes == 0 || duration_secs <= 0.0 { return 0; }
+    if file_size_bytes == 0 || duration_secs <= 0.0 {
+        return 0;
+    }
     ((file_size_bytes as f64 * 8.0 / 1000.0) / duration_secs) as u32
 }
 
@@ -3009,8 +3294,7 @@ pub fn friendly_load_error(code: i32, _detail: &str) -> String {
         -18 => "That stream format isn't supported. Try another quality \
                 or the original file."
             .to_string(),
-        -16 => "Nothing to play — the stream was empty. Try again."
-            .to_string(),
+        -16 => "Nothing to play — the stream was empty. Try again.".to_string(),
         -14 => "No audio output device is available. Check your speakers \
                 or audio settings."
             .to_string(),
@@ -3082,8 +3366,19 @@ pub fn is_generic_or_opaque_remote_title(title: &str) -> bool {
         .filter(|(_, ext)| {
             matches!(
                 *ext,
-                "mp4" | "mkv" | "webm" | "avi" | "mov" | "m4v" | "ts" | "flv" | "wmv" | "mpg"
-                    | "mpeg" | "m3u8" | "mpd"
+                "mp4"
+                    | "mkv"
+                    | "webm"
+                    | "avi"
+                    | "mov"
+                    | "m4v"
+                    | "ts"
+                    | "flv"
+                    | "wmv"
+                    | "mpg"
+                    | "mpeg"
+                    | "m3u8"
+                    | "mpd"
             )
         })
         .map_or(lower.as_str(), |(s, _)| s);
@@ -3132,8 +3427,19 @@ pub fn is_generic_or_opaque_remote_title(title: &str) -> bool {
             let ext_l = ext.to_ascii_lowercase();
             matches!(
                 ext_l.as_str(),
-                "mp4" | "mkv" | "webm" | "avi" | "mov" | "m4v" | "ts" | "flv" | "wmv" | "mpg"
-                    | "mpeg" | "m3u8" | "mpd"
+                "mp4"
+                    | "mkv"
+                    | "webm"
+                    | "avi"
+                    | "mov"
+                    | "m4v"
+                    | "ts"
+                    | "flv"
+                    | "wmv"
+                    | "mpg"
+                    | "mpeg"
+                    | "m3u8"
+                    | "mpd"
             )
         })
         .map_or(trimmed, |(s, _)| s)
@@ -3215,9 +3521,11 @@ fn try_decode_base64_segment(segment: &str) -> Option<String> {
             continue;
         }
         let lower = decoded.to_ascii_lowercase();
-        let has_media_ext = [".mkv", ".mp4", ".webm", ".avi", ".m4v", ".ts", ".mov", ".flv", ".wmv"]
-            .iter()
-            .any(|ext| lower.contains(ext));
+        let has_media_ext = [
+            ".mkv", ".mp4", ".webm", ".avi", ".m4v", ".ts", ".mov", ".flv", ".wmv",
+        ]
+        .iter()
+        .any(|ext| lower.contains(ext));
         if decoded.contains('/') || decoded.contains('\\') || has_media_ext {
             if let Some(last) = decoded.split(['/', '\\']).rfind(|s| !s.trim().is_empty()) {
                 let unescaped = percent_decode_uri_component(last.trim());
@@ -3242,7 +3550,16 @@ pub fn clean_title_from_filename(file_name: &str) -> String {
             let ext_l = ext.to_ascii_lowercase();
             matches!(
                 ext_l.as_str(),
-                "mp4" | "mkv" | "webm" | "avi" | "mov" | "m4v" | "ts" | "flv" | "wmv" | "mpg"
+                "mp4"
+                    | "mkv"
+                    | "webm"
+                    | "avi"
+                    | "mov"
+                    | "m4v"
+                    | "ts"
+                    | "flv"
+                    | "wmv"
+                    | "mpg"
                     | "mpeg"
             )
         })
@@ -3320,7 +3637,9 @@ fn read_mpv_remote_title(mpv: &Mpv, active_path: Option<&std::path::Path>) -> Op
             let trimmed = raw.trim();
             if trimmed.is_empty()
                 || trimmed == url_str.as_ref()
-                || (!raw_last.is_empty() && trimmed == raw_last && is_generic_or_opaque_remote_title(trimmed))
+                || (!raw_last.is_empty()
+                    && trimmed == raw_last
+                    && is_generic_or_opaque_remote_title(trimmed))
                 || is_generic_or_opaque_remote_title(trimmed)
             {
                 continue;
@@ -3347,7 +3666,10 @@ pub fn display_name_from_url(url: &str) -> String {
     };
     let (path_part, query_part) = match path_and_query.split_once('?') {
         Some((p, q)) => (p, q.split('#').next().unwrap_or(q)),
-        None => (path_and_query.split('#').next().unwrap_or(path_and_query), ""),
+        None => (
+            path_and_query.split('#').next().unwrap_or(path_and_query),
+            "",
+        ),
     };
     let path = path_part.trim_end_matches('/');
     if path.starts_with("/api/valor/stream/") {
@@ -3400,7 +3722,8 @@ pub fn clean_remote_media_title(raw: &str) -> String {
     if trimmed.is_empty() {
         return String::new();
     }
-    if trimmed.eq_ignore_ascii_case("Remote Media") || trimmed.eq_ignore_ascii_case("Shared video") {
+    if trimmed.eq_ignore_ascii_case("Remote Media") || trimmed.eq_ignore_ascii_case("Shared video")
+    {
         return trimmed.to_string();
     }
     // Preserve bare host[:port] names (when a URL had no path).
@@ -3416,30 +3739,128 @@ pub fn clean_remote_media_title(raw: &str) -> String {
     fn is_media_ext(ext: &str) -> bool {
         matches!(
             ext.to_ascii_lowercase().as_str(),
-            "mp4" | "mkv" | "webm" | "avi" | "mov" | "m4v" | "ts" | "flv" | "wmv" | "mpg"
-                | "mpeg" | "iso" | "m3u8" | "mpd"
+            "mp4"
+                | "mkv"
+                | "webm"
+                | "avi"
+                | "mov"
+                | "m4v"
+                | "ts"
+                | "flv"
+                | "wmv"
+                | "mpg"
+                | "mpeg"
+                | "iso"
+                | "m3u8"
+                | "mpd"
         )
     }
 
     fn is_junk_token(tok: &str) -> bool {
-        let low = tok.trim_matches(|c: char| matches!(c, '(' | ')' | '[' | ']' | '-' | ':' | ',')).to_ascii_lowercase();
+        let low = tok
+            .trim_matches(|c: char| matches!(c, '(' | ')' | '[' | ']' | '-' | ':' | ','))
+            .to_ascii_lowercase();
         if matches!(
             low.as_str(),
-            "2160p" | "1080p" | "720p" | "576p" | "480p" | "4k" | "uhd" | "hd" | "sd"
-                | "web-dl" | "webdl" | "web-rip" | "webrip" | "web" | "dl"
-                | "bluray" | "blu-ray" | "bdrip" | "brrip" | "hdrip" | "dvdrip" | "remux" | "imax"
-                | "camrip" | "telesync" | "hdcam" | "hdtv"
-                | "x264" | "x265" | "h264" | "h265" | "hevc" | "avc" | "av1" | "xvid" | "divx"
-                | "10bit" | "8bit" | "hdr" | "hdr10" | "hdr10+" | "dv" | "sdr"
-                | "viu" | "nf" | "amzn" | "dsnp" | "hmax" | "atvp" | "yts" | "psa" | "rarbg"
-                | "eztv" | "tgx" | "galaxytv" | "bollyflix" | "bilibili"
-                | "dual-audio" | "multi-audio" | "multi-sub" | "esub" | "esubs" | "subs"
-                | "subbed" | "dubbed" | "proper" | "repack" | "rerip"
-                | "ddp5" | "dd5" | "ddp" | "dd" | "atmos" | "truehd" | "dts" | "dts-hd"
-                | "aac" | "aac2" | "ac3" | "mp3" | "flac" | "eac3"
-                | "ita" | "eng" | "english" | "hindi" | "tamil" | "telugu" | "korean"
-                | "japanese" | "spanish" | "french" | "german" | "mandarin" | "cantonese"
-                | "thai" | "vietnamese" | "russian" | "italian"
+            "2160p"
+                | "1080p"
+                | "720p"
+                | "576p"
+                | "480p"
+                | "4k"
+                | "uhd"
+                | "hd"
+                | "sd"
+                | "web-dl"
+                | "webdl"
+                | "web-rip"
+                | "webrip"
+                | "web"
+                | "dl"
+                | "bluray"
+                | "blu-ray"
+                | "bdrip"
+                | "brrip"
+                | "hdrip"
+                | "dvdrip"
+                | "remux"
+                | "imax"
+                | "camrip"
+                | "telesync"
+                | "hdcam"
+                | "hdtv"
+                | "x264"
+                | "x265"
+                | "h264"
+                | "h265"
+                | "hevc"
+                | "avc"
+                | "av1"
+                | "xvid"
+                | "divx"
+                | "10bit"
+                | "8bit"
+                | "hdr"
+                | "hdr10"
+                | "hdr10+"
+                | "dv"
+                | "sdr"
+                | "viu"
+                | "nf"
+                | "amzn"
+                | "dsnp"
+                | "hmax"
+                | "atvp"
+                | "yts"
+                | "psa"
+                | "rarbg"
+                | "eztv"
+                | "tgx"
+                | "galaxytv"
+                | "bollyflix"
+                | "bilibili"
+                | "dual-audio"
+                | "multi-audio"
+                | "multi-sub"
+                | "esub"
+                | "esubs"
+                | "subs"
+                | "subbed"
+                | "dubbed"
+                | "proper"
+                | "repack"
+                | "rerip"
+                | "ddp5"
+                | "dd5"
+                | "ddp"
+                | "dd"
+                | "atmos"
+                | "truehd"
+                | "dts"
+                | "dts-hd"
+                | "aac"
+                | "aac2"
+                | "ac3"
+                | "mp3"
+                | "flac"
+                | "eac3"
+                | "ita"
+                | "eng"
+                | "english"
+                | "hindi"
+                | "tamil"
+                | "telugu"
+                | "korean"
+                | "japanese"
+                | "spanish"
+                | "french"
+                | "german"
+                | "mandarin"
+                | "cantonese"
+                | "thai"
+                | "vietnamese"
+                | "russian"
+                | "italian"
         ) {
             return true;
         }
@@ -3453,10 +3874,22 @@ pub fn clean_remote_media_title(raw: &str) -> String {
         let mut cur = 0usize;
         for ch in s.chars() {
             match ch {
-                '[' => { sq += 1; out.push(' '); }
-                ']' if sq > 0 => { sq -= 1; out.push(' '); }
-                '{' => { cur += 1; out.push(' '); }
-                '}' if cur > 0 => { cur -= 1; out.push(' '); }
+                '[' => {
+                    sq += 1;
+                    out.push(' ');
+                }
+                ']' if sq > 0 => {
+                    sq -= 1;
+                    out.push(' ');
+                }
+                '{' => {
+                    cur += 1;
+                    out.push(' ');
+                }
+                '}' if cur > 0 => {
+                    cur -= 1;
+                    out.push(' ');
+                }
                 _ if sq == 0 && cur == 0 => out.push(ch),
                 _ => {}
             }
@@ -3465,7 +3898,8 @@ pub fn clean_remote_media_title(raw: &str) -> String {
     }
 
     fn parse_year(tok: &str) -> Option<u32> {
-        let clean = tok.trim_matches(|c: char| matches!(c, '(' | ')' | '[' | ']' | '-' | ':' | ','));
+        let clean =
+            tok.trim_matches(|c: char| matches!(c, '(' | ')' | '[' | ']' | '-' | ':' | ','));
         if clean.len() == 4 && clean.bytes().all(|b| b.is_ascii_digit()) {
             if let Ok(y) = clean.parse::<u32>() {
                 if (1900..=2039).contains(&y) {
@@ -3477,12 +3911,17 @@ pub fn clean_remote_media_title(raw: &str) -> String {
     }
 
     fn parse_se_token(tok: &str) -> Option<(u32, u32)> {
-        let low = tok.trim_matches(|c: char| matches!(c, '(' | ')' | '[' | ']' | '-' | ':' | ',')).to_ascii_lowercase();
+        let low = tok
+            .trim_matches(|c: char| matches!(c, '(' | ')' | '[' | ']' | '-' | ':' | ','))
+            .to_ascii_lowercase();
         if let Some(rest) = low.strip_prefix('s') {
             if let Some((s_str, e_str)) = rest.split_once('e') {
                 let s_digits = s_str.trim();
                 let e_digits: String = e_str.chars().take_while(|c| c.is_ascii_digit()).collect();
-                if !s_digits.is_empty() && s_digits.bytes().all(|b| b.is_ascii_digit()) && !e_digits.is_empty() {
+                if !s_digits.is_empty()
+                    && s_digits.bytes().all(|b| b.is_ascii_digit())
+                    && !e_digits.is_empty()
+                {
                     if let (Ok(s), Ok(e)) = (s_digits.parse::<u32>(), e_digits.parse::<u32>()) {
                         return Some((s, e));
                     }
@@ -3617,7 +4056,10 @@ pub fn clean_remote_media_title(raw: &str) -> String {
 }
 
 /// Best human-readable playback title for UI overlays and player skins.
-pub fn resolve_snapshot_title(snapshot: &crate::PlayerSnapshot, remote_title: Option<&str>) -> String {
+pub fn resolve_snapshot_title(
+    snapshot: &crate::PlayerSnapshot,
+    remote_title: Option<&str>,
+) -> String {
     let is_remote = snapshot.path.as_deref().is_some_and(is_remote_stream_path);
     if let Some(rt) = remote_title.map(str::trim).filter(|s| !s.is_empty()) {
         if !is_remote {
@@ -3630,7 +4072,12 @@ pub fn resolve_snapshot_title(snapshot: &crate::PlayerSnapshot, remote_title: Op
             return clean_remote_media_title(rt);
         }
     }
-    if let Some(st) = snapshot.title.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(st) = snapshot
+        .title
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         if !is_remote {
             return st.to_owned();
         }
@@ -3646,7 +4093,11 @@ pub fn resolve_snapshot_title(snapshot: &crate::PlayerSnapshot, remote_title: Op
             let from_url = display_name_from_url(&path.to_string_lossy());
             return clean_remote_media_title(&from_url);
         }
-        if let Some(name) = path.file_name().and_then(|n| n.to_str()).filter(|s| !s.trim().is_empty()) {
+        if let Some(name) = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .filter(|s| !s.trim().is_empty())
+        {
             return name.to_owned();
         }
     }
@@ -3714,12 +4165,14 @@ fn load_path(
     };
     *active_path = Some(path.clone());
     let is_remote = is_remote_stream_path(&path);
-if is_remote || !path.is_absolute() || !path.is_file(){ return Err("Select an available local video.".into()); }
-        let _ = mpv.set_property("cache-pause-wait", 0.1_f64);
-        let _ = mpv.set_property("cache-secs", 30.0_f64);
-        let _ = mpv.set_property("demuxer-readahead-secs", 20.0_f64);
-        let _ = mpv.set_property("demuxer-max-bytes", "64MiB");
-        let _ = mpv.set_property("demuxer-max-back-bytes", "16MiB");
+    if is_remote || !path.is_absolute() || !path.is_file() {
+        return Err("Select an available local video.".into());
+    }
+    let _ = mpv.set_property("cache-pause-wait", 0.1_f64);
+    let _ = mpv.set_property("cache-secs", 30.0_f64);
+    let _ = mpv.set_property("demuxer-readahead-secs", 20.0_f64);
+    let _ = mpv.set_property("demuxer-max-bytes", "64MiB");
+    let _ = mpv.set_property("demuxer-max-back-bytes", "16MiB");
     let _ = mpv.set_property("vo", VIDEO_OUTPUT);
     let _ = mpv.set_property("vid", "auto");
     let _ = mpv.set_property("sub-auto", if is_remote { "no" } else { "fuzzy" });
@@ -3737,7 +4190,7 @@ if is_remote || !path.is_absolute() || !path.is_file(){ return Err("Select an av
     let _ = mpv.set_property("sid", if subs_on { "auto" } else { "no" });
     let _ = mpv.set_property("aid", "auto");
     let original = path.to_string_lossy();
-let source=original.as_ref();
+    let source = original.as_ref();
     mpv.command("loadfile", &[source, "replace"])
         .map_err(|error| error.to_string())?;
     let devices = read_audio_devices(mpv);
@@ -3745,14 +4198,16 @@ let source=original.as_ref();
     state.token = token;
     state.state = PlaybackState::Loading;
     state.seek_blocked = is_remote;
-    state.buffered_seek = None; state.ram_ranges.clear(); state.disk_ranges.clear();
+    state.buffered_seek = None;
+    state.ram_ranges.clear();
+    state.disk_ranges.clear();
     state.path = Some(path.clone());
     state.title = Some(title.clone());
     state.position_secs = resume_secs.max(0.0);
     state.duration_secs = 0.0;
     state.error_message = None;
     state.next_retry_at_ms = 0;
-    state.remote_starving=false;
+    state.remote_starving = false;
     state.active_quality = quality_token_of(&path.to_string_lossy()).unwrap_or_default();
     state.auto_quality_height = 0;
     state.measured_bw_kbps = 0;
@@ -3814,17 +4269,23 @@ fn native_gl_proc(_: &(), name: &str) -> *mut c_void {
         // Keep the framework loaded for the lifetime of both render contexts.
         static OPENGL: OnceLock<usize> = OnceLock::new();
         let handle = *OPENGL.get_or_init(|| unsafe {
-            libc::dlopen(c"/System/Library/Frameworks/OpenGL.framework/OpenGL".as_ptr(), libc::RTLD_LAZY) as usize
+            libc::dlopen(
+                c"/System/Library/Frameworks/OpenGL.framework/OpenGL".as_ptr(),
+                libc::RTLD_LAZY,
+            ) as usize
         });
-        if handle == 0 {return std::ptr::null_mut();}
-        unsafe {libc::dlsym(handle as *mut c_void, name.as_ptr())}
+        if handle == 0 {
+            return std::ptr::null_mut();
+        }
+        unsafe { libc::dlsym(handle as *mut c_void, name.as_ptr()) }
     }
-    #[cfg(not(any(target_os = "linux",target_os = "macos")))]
-    {std::ptr::null_mut()}
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        std::ptr::null_mut()
+    }
 }
 
 #[cfg(not(any(windows, unix)))]
 fn native_gl_proc(_: &(), _: &str) -> *mut c_void {
     std::ptr::null_mut()
 }
-

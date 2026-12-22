@@ -416,7 +416,6 @@ mod tests {
 
     #[test]
     fn test_y7_watched_rule_mathematical_definition() {
-
         assert!(
             !is_playback_scrobble_watched(71.0, 90.0),
             "90s at 71s (remaining 19s > 18s) must not be watched"

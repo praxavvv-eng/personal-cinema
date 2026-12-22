@@ -1,4 +1,3 @@
-
 pub fn get_user_identifier() -> String {
     #[cfg(windows)]
     {
@@ -45,7 +44,10 @@ impl SingleInstanceGuard {
             use windows::Win32::Foundation::CloseHandle;
             use windows::Win32::System::Threading::CreateMutexW;
 
-            let name = format!(r"Local\PersonalCinemaSingleInstance-{}", get_user_identifier());
+            let name = format!(
+                r"Local\PersonalCinemaSingleInstance-{}",
+                get_user_identifier()
+            );
             let wide: Vec<u16> = OsStr::new(&name)
                 .encode_wide()
                 .chain(std::iter::once(0))
@@ -80,4 +82,3 @@ impl Drop for SingleInstanceGuard {
         let _ = unsafe { windows::Win32::Foundation::CloseHandle(self.handle) };
     }
 }
-

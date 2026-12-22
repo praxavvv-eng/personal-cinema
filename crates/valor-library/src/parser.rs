@@ -14,9 +14,8 @@ static RE_EP_STANDALONE: LazyLock<Regex> =
 /// missing entirely (whole-season single file). RE_TV only matches
 /// `S01E01` packed together, so these fell through to the movie branch
 /// and every episode became a standalone "Made in Korea" movie card.
-static RE_SEASON_PACK: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\bseason\s*(\d{1,2})\b|\bs(\d{1,2})\b").unwrap()
-});
+static RE_SEASON_PACK: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)\bseason\s*(\d{1,2})\b|\bs(\d{1,2})\b").unwrap());
 /// Trailing episode tag searched for *after* a bare-season match, e.g.
 /// the final `E03` in `Show.S01.1080p.WEB-DL...E03.mkv`.
 static RE_TRAILING_EP: LazyLock<Regex> =
@@ -174,7 +173,9 @@ pub fn parse_media_filename(file_path: &str) -> ParsedFilename {
     let mut name = clean_without_group.as_str();
     while let Some((tag, rest)) = name.strip_prefix('[').and_then(|s| s.split_once(']')) {
         let rest = rest.trim_start_matches([' ', '.', '_', '-']);
-        if !tag.contains('.') || tag.contains(char::is_whitespace) || rest.is_empty()
+        if !tag.contains('.')
+            || tag.contains(char::is_whitespace)
+            || rest.is_empty()
             || RE_TV.find(rest).is_some_and(|m| m.start() == 0)
         {
             break;
@@ -1205,4 +1206,141 @@ mod tests {
             assert_eq!(parsed.episode, None, "episode must stay None for {movie}");
         }
     }
+}
+
+/// A season is deliberately optional. Only the metadata resolver can decide
+/// whether a flat episode belongs to a single numbered season.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LocalName {
+    pub key: String,
+    pub title: String,
+    pub year: Option<u32>,
+    pub season: Option<u32>,
+    pub ep: Option<u32>,
+    pub end: Option<u32>,
+}
+static FOLDER: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)^(?:season|s)?[ ._-]*(\d{1,2})(?:\b.*)?$").unwrap());
+static EP: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?ix)(?:^|[ ._-])(?:(?:s(\d{1,2})[ ._-]*e|(\d{1,2})x)|(?:episode|ep|e)[ ._-]*)(\d{1,4})(?:[ ]*(?:-e?|e)(\d{1,4}))?(?:v\d+)?(?:$|[ ._()\[\]-])").unwrap()
+});
+static NUM: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)^(?:\[[^]]+\]\s*)?(\d{1,4})(?:-(\d{1,4}))?(?:v\d+)?(?:$|[ ._()\[\]-])")
+        .unwrap()
+});
+static ANIME: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)\s+-\s+(\d{1,4})(?:v\d+)?(?:$|[ ._()\[\]-])").unwrap());
+pub fn local_name(root: &Path, path: &Path, cat: usize, fp: &str) -> LocalName {
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    let mut parent = path.parent().unwrap_or(root);
+    let mut folder = parent
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+    let parsed = parse_media_filename(&path.to_string_lossy());
+    if cat == 0 {
+        let generic = matches!(
+            stem.to_lowercase().as_str(),
+            "movie" | "video" | "main" | "film" | "index"
+        );
+        let (title, year) = if generic && parent != root {
+            extract_year_from_title(&folder.replace(['.', '_'], " "))
+        } else {
+            (parsed.title, parsed.year)
+        };
+        return LocalName {
+            key: format!("film:{fp}"),
+            title,
+            year,
+            ..Default::default()
+        };
+    }
+    let mut season = None;
+    if parent != root {
+        if folder.eq_ignore_ascii_case("specials") || folder.eq_ignore_ascii_case("special") {
+            season = Some(0)
+        } else if let Some(m) = FOLDER.captures(&folder) {
+            season = m[1].parse().ok()
+        }
+        if season.is_some() && parent.parent() != Some(root) {
+            parent = parent.parent().unwrap_or(root);
+            folder = parent
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+        }
+    }
+    let (title, year) = if parent == root {
+        (parsed.title.clone(), parsed.year)
+    } else {
+        extract_year_from_title(&folder.replace(['.', '_'], " "))
+    };
+    let (mut ep, mut end) = (None, None);
+    if let Some(m) = EP.captures(&stem) {
+        season = m
+            .get(1)
+            .or_else(|| m.get(2))
+            .and_then(|v| v.as_str().parse().ok())
+            .or(season);
+        ep = m[3].parse().ok();
+        end = m.get(4).and_then(|v| v.as_str().parse().ok());
+    } else if let Some(m) = NUM.captures(&stem) {
+        ep = m[1].parse().ok();
+        end = m.get(2).and_then(|v| v.as_str().parse().ok());
+    } else if let Some(m) = ANIME.captures(&stem) {
+        ep = m[1].parse().ok()
+    } else if RE_SEASON_PACK.is_match(&stem) {
+        season = parsed.season.or(season);
+        ep = parsed.episode;
+        end = parsed.episode_end;
+    }
+    let key = if parent == root {
+        format!("series:{cat}:{}:{title}:{year:?}", root.display())
+    } else {
+        format!("series:{cat}:{}", parent.display())
+    }
+    .to_lowercase();
+    LocalName {
+        key,
+        title,
+        year,
+        season,
+        ep,
+        end: end.filter(|last| ep.is_some_and(|v| *last > v && *last - v < 10)),
+    }
+}
+#[test]
+fn folder_first() {
+    let root = Path::new("K-Dramas");
+    for (file, s, e, last) in [
+        ("EP1", None, 1, None),
+        ("EP01", None, 1, None),
+        ("E02", None, 2, None),
+        ("Episode 01", None, 1, None),
+        ("001", None, 1, None),
+        ("1x01", Some(1), 1, None),
+        ("S02E05", Some(2), 5, None),
+        ("S01E01E02", Some(1), 1, Some(2)),
+        ("Season 2/EP1", Some(2), 1, None),
+        ("Specials/01", Some(0), 1, None),
+        ("[Group] Series - 107 [1080p]", None, 107, None),
+    ] {
+        let n = local_name(
+            root,
+            &root.join(format!("Our Sticky Love/{file}.mkv")),
+            2,
+            "",
+        );
+        assert_eq!(n.title, "Our Sticky Love");
+        assert_eq!((n.season, n.ep, n.end), (s, Some(e), last), "{file}");
+    }
+    let m = local_name(
+        root,
+        &root.join("Collection/Interstellar (2014).mkv"),
+        0,
+        "fp",
+    );
+    assert_eq!((m.title, m.year), ("Interstellar".into(), Some(2014)));
 }

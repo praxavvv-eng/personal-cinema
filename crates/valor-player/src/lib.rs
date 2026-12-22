@@ -1,11 +1,10 @@
-
 pub const MAX_VOLUME: f64 = 200.0;
 
 pub mod audio_graph;
 pub mod queue;
 pub mod service;
-pub use service::PlayerService;
 use serde::{Deserialize, Serialize};
+pub use service::PlayerService;
 use std::{path::PathBuf, sync::Arc};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -106,7 +105,8 @@ pub struct PlayerSnapshot {
 
 impl PlayerSnapshot {
     pub fn seek_target(&self, seconds: f64) -> f64 {
-        self.buffered_seek.map_or(seconds, |(start, end)| seconds.clamp(start, end))
+        self.buffered_seek
+            .map_or(seconds, |(start, end)| seconds.clamp(start, end))
     }
 }
 

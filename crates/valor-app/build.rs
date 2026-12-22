@@ -1,4 +1,3 @@
-
 use std::path::PathBuf;
 
 fn main() {
@@ -9,7 +8,10 @@ fn main() {
     // automatically in CI and locally without extra setup files.
     if target_os == "macos" {
         println!("cargo:rerun-if-changed=src/mac_documents.m");
-        cc::Build::new().file("src/mac_documents.m").flag("-fobjc-arc").compile("valor_documents");
+        cc::Build::new()
+            .file("src/mac_documents.m")
+            .flag("-fobjc-arc")
+            .compile("valor_documents");
         println!("cargo:rustc-link-lib=framework=ServiceManagement");
         println!("cargo:rustc-link-lib=framework=AppKit");
         println!("cargo:rustc-link-lib=framework=Metal");
@@ -27,10 +29,17 @@ fn main() {
     }
 
     let manifest_dir = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap_or_default());
-    let ico_path = manifest_dir.join("..").join("..").join("assets").join("cinema.ico");
+    let ico_path = manifest_dir
+        .join("..")
+        .join("..")
+        .join("assets")
+        .join("cinema.ico");
     println!("cargo:rerun-if-changed={}", ico_path.display());
     if !ico_path.is_file() {
-        println!("cargo:warning=Icon file not found at {}", ico_path.display());
+        println!(
+            "cargo:warning=Icon file not found at {}",
+            ico_path.display()
+        );
         return;
     }
 
@@ -40,7 +49,12 @@ fn main() {
 
     let ico_escaped = ico_path.to_string_lossy().replace('\\', "/");
     let version = env!("CARGO_PKG_VERSION");
-    let numeric_version = format!("{},{},{},0", env!("CARGO_PKG_VERSION_MAJOR"), env!("CARGO_PKG_VERSION_MINOR"), env!("CARGO_PKG_VERSION_PATCH"));
+    let numeric_version = format!(
+        "{},{},{},0",
+        env!("CARGO_PKG_VERSION_MAJOR"),
+        env!("CARGO_PKG_VERSION_MINOR"),
+        env!("CARGO_PKG_VERSION_PATCH")
+    );
     let rc_contents = format!(
         "1 ICON \"{ico_escaped}\"\n\
 1 VERSIONINFO\n\
@@ -80,8 +94,11 @@ END\n"
     if std::env::var("TARGET").as_deref() == Ok("x86_64-pc-windows-gnu") && !cfg!(windows) {
         let object = out_dir.join("valor_app.o");
         let status = std::process::Command::new("x86_64-w64-mingw32-windres")
-            .arg(&rc_path).args(["-O", "coff", "-o"]).arg(&object)
-            .status().expect("MinGW windres is required for the Windows icon");
+            .arg(&rc_path)
+            .args(["-O", "coff", "-o"])
+            .arg(&object)
+            .status()
+            .expect("MinGW windres is required for the Windows icon");
         assert!(status.success(), "failed to compile Windows resources");
         println!("cargo:rustc-link-arg-bins={}", object.display());
         return;
@@ -122,7 +139,10 @@ fn find_windows_rc() -> Option<PathBuf> {
     let mut candidates = Vec::new();
     for env_key in ["ProgramFiles(x86)", "ProgramFiles"] {
         if let Some(base) = std::env::var_os(env_key) {
-            let bin_root = PathBuf::from(base).join("Windows Kits").join("10").join("bin");
+            let bin_root = PathBuf::from(base)
+                .join("Windows Kits")
+                .join("10")
+                .join("bin");
             if let Ok(entries) = std::fs::read_dir(&bin_root) {
                 for entry in entries.flatten() {
                     let rc = entry.path().join(arch_dir).join("rc.exe");

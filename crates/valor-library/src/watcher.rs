@@ -1,5 +1,9 @@
-use notify::{Config,Event,RecommendedWatcher,RecursiveMode,Watcher};
-use std::{path::PathBuf,sync::mpsc::{channel,Receiver},time::Duration};
+use notify::{Config, Event, RecommendedWatcher, RecursiveMode, Watcher};
+use std::{
+    path::PathBuf,
+    sync::mpsc::{channel, Receiver},
+    time::Duration,
+};
 #[derive(Debug, Clone)]
 pub struct FolderWatchConfig {
     pub path: PathBuf,
@@ -56,7 +60,11 @@ impl ActiveWatcher {
         })
     }
 
-    pub fn dirty(&self)->bool {
-        self.rx.try_iter().filter(|ev|!matches!(ev,Ok(e) if e.kind.is_access())).count()>0
+    pub fn dirty(&self) -> bool {
+        self.rx
+            .try_iter()
+            .filter(|ev| !matches!(ev,Ok(e) if e.kind.is_access()))
+            .count()
+            > 0
     }
 }

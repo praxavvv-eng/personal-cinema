@@ -6,3 +6,4 @@
 - Target is an isolated Windows build retaining Valor’s eframe/Glow shell, libmpv service and framebuffer, SQLite schema, fingerprinting, scanner, watcher and TMDB data flow. The private default branch is `main`.
 
 - Original Windows build passed. Removed casting, servers, network cache, remote transports, music and multi-skin modules. Scanner and watcher share the same video ingestion path.
+- Added shared folder grouping and number parsing, named root watchers, offline reconciliation, sticky TMDB choices, episode mapping, season fetches, Windows Credential Manager, cached images and regression tests. Windows library tests in progress.

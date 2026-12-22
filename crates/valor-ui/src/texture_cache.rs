@@ -328,4 +328,3 @@ impl Default for LruTextureCache {
         Self::new()
     }
 }
-

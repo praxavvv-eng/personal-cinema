@@ -34,7 +34,7 @@ pub struct ScanProgress {
     pub files_updated: usize,
     pub files_skipped: usize,
     pub errors_count: usize,
-pub pending:usize,
+    pub pending: usize,
     pub file_errors: Vec<ScanFileError>,
     pub current_path: Option<String>,
 }
@@ -47,16 +47,43 @@ pub fn is_media_file(path: &Path) -> bool {
     }
 }
 
-fn stable_video(path:&Path,meta:&fs::Metadata)->bool{
-    let name=path.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
-    if meta.len()==0 || name.starts_with(['.','~']) || [".part.", ".tmp.", ".crdownload.",".download.",".sample."].iter().any(|s|name.contains(s)){return false}
-    if [".aria2",".part",".crdownload"].iter().any(|s|Path::new(&format!("{}{s}",path.display())).exists()){return false}
-    #[cfg(windows)] {
+fn stable_video(path: &Path, meta: &fs::Metadata) -> bool {
+    let name = path
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_lowercase();
+    if meta.len() == 0
+        || name.starts_with(['.', '~'])
+        || [".part.", ".tmp.", ".crdownload.", ".download.", ".sample."]
+            .iter()
+            .any(|s| name.contains(s))
+    {
+        return false;
+    }
+    if [".aria2", ".part", ".crdownload"]
+        .iter()
+        .any(|s| Path::new(&format!("{}{s}", path.display())).exists())
+    {
+        return false;
+    }
+    #[cfg(windows)]
+    {
         use std::os::windows::fs::OpenOptionsExt;
         // Reject writers without locking or modifying the original.
-        if fs::OpenOptions::new().read(true).share_mode(1|4).open(path).is_err(){return false}
+        if fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1 | 4)
+            .open(path)
+            .is_err()
+        {
+            return false;
+        }
     }
-    meta.modified().ok().and_then(|t|t.elapsed().ok()).is_none_or(|d|d>=Duration::from_secs(3))
+    meta.modified()
+        .ok()
+        .and_then(|t| t.elapsed().ok())
+        .is_none_or(|d| d >= Duration::from_secs(3))
 }
 
 pub fn scan_directory<F>(
@@ -73,8 +100,12 @@ where
 
     if let Err(error) = std::fs::read_dir(root_dir) {
         return Err(match error.kind() {
-            std::io::ErrorKind::PermissionDenied => "Folder access denied. Allow access or select the folder again.".into(),
-            std::io::ErrorKind::NotFound => "Folder unavailable. Reconnect the drive or check its path, then retry.".into(),
+            std::io::ErrorKind::PermissionDenied => {
+                "Folder access denied. Allow access or select the folder again.".into()
+            }
+            std::io::ErrorKind::NotFound => {
+                "Folder unavailable. Reconnect the drive or check its path, then retry.".into()
+            }
             _ => format!("Cannot read folder: {error}"),
         });
     }
@@ -82,20 +113,19 @@ where
     let mut progress = ScanProgress::default();
     let mut batch: Vec<ScannedFileRecord> = Vec::with_capacity(BATCH_SIZE);
 
+    let mut cache = db.get_all_cached_file_info().map_err(|e| e.to_string())?;
 
-    let mut cache = db.get_all_cached_file_info().map_err(|e|e.to_string())?;
-
-    let excluded = db
-        .get_all_excluded_paths()
-        .unwrap_or_default();
+    let excluded = db.get_all_excluded_paths().unwrap_or_default();
     for entry_res in WalkDir::new(root_dir)
         .max_depth(32)
         .follow_links(false)
         .into_iter()
         .filter_entry(|entry| {
             let fname = entry.file_name().to_string_lossy().to_ascii_lowercase();
-            if matches!(fname.as_str(), "$recycle.bin" | "system volume information" | ".trash" | ".git" | ".svn")
-                || fname.starts_with(".trash-")
+            if matches!(
+                fname.as_str(),
+                "$recycle.bin" | "system volume information" | ".trash" | ".git" | ".svn"
+            ) || fname.starts_with(".trash-")
                 || fname.starts_with("._")
                 || fname.ends_with(".part")
                 || fname.ends_with(".fdmdownload")
@@ -201,7 +231,10 @@ where
             }
         }
 
-        if !stable_video(p,&meta){progress.pending+=1;continue;}
+        if !stable_video(p, &meta) {
+            progress.pending += 1;
+            continue;
+        }
         let fingerprint = match compute_fingerprint(p) {
             Ok(fp) => fp,
             Err(e) => {
@@ -225,7 +258,12 @@ where
 
         let duration = probe_media_duration_secs(p);
 
-        if fs::metadata(p).map_or(true, |after| after.len()!=size_bytes||after.modified().ok()!=meta.modified().ok()) {progress.pending+=1; continue;}
+        if fs::metadata(p).map_or(true, |after| {
+            after.len() != size_bytes || after.modified().ok() != meta.modified().ok()
+        }) {
+            progress.pending += 1;
+            continue;
+        }
         let item = MediaItem {
             peer_metadata: None,
             id: format!("item_{}", path_hash),
@@ -234,7 +272,11 @@ where
             title: parsed.title,
             duration,
             size_bytes,
-            width:None,height:None,is_hdr:false,video_codec:None,audio_codec:None,
+            width: None,
+            height: None,
+            is_hdr: false,
+            video_codec: None,
+            audio_codec: None,
             series_id,
             season_number: parsed.season,
             episode_number: parsed.episode,
@@ -243,7 +285,7 @@ where
             updated_at: now,
         };
 
-        let file_id = format!("file_{}",path_hash);
+        let file_id = format!("file_{}", path_hash);
         batch.push(ScannedFileRecord {
             id: file_id,
             path: path_str,
@@ -279,10 +321,18 @@ where
     }
 
     // A failed or interrupted walk must never retire a whole drive.
-    if progress.errors_count==0 && !cancel_flag.load(Ordering::Relaxed) && fs::read_dir(root_dir).is_ok(){
-     for path in cache.keys().filter(|p|path_is_within(Path::new(p),root_dir)){
-       if matches!(Path::new(path).try_exists(),Ok(false)) {db.mark_file_missing(path).map_err(|e|e.to_string())?;}
-     }
+    if progress.errors_count == 0
+        && !cancel_flag.load(Ordering::Relaxed)
+        && fs::read_dir(root_dir).is_ok()
+    {
+        for path in cache
+            .keys()
+            .filter(|p| path_is_within(Path::new(p), root_dir))
+        {
+            if matches!(Path::new(path).try_exists(), Ok(false)) {
+                db.mark_file_missing(path).map_err(|e| e.to_string())?;
+            }
+        }
     }
     progress.current_path = None;
     progress_callback(progress.clone());
@@ -352,7 +402,9 @@ fn probe_ebml_duration(path: &Path) -> Option<f64> {
             }
         } else if id == 0x4489 {
             if sz == 4 {
-                raw_duration = Some(f64::from(f32::from_be_bytes(buf[i..i + 4].try_into().ok()?)));
+                raw_duration = Some(f64::from(f32::from_be_bytes(
+                    buf[i..i + 4].try_into().ok()?,
+                )));
             } else if sz == 8 {
                 raw_duration = Some(f64::from_be_bytes(buf[i..i + 8].try_into().ok()?));
             }
@@ -447,4 +499,3 @@ fn probe_mp4_duration(path: &Path) -> Option<f64> {
     }
     None
 }
-

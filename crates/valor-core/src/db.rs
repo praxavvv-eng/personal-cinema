@@ -25,8 +25,6 @@ pub struct DemoDataRow {
     pub id: String,
 }
 
-
-
 #[derive(Clone)]
 pub struct Database {
     conn: Arc<Mutex<Connection>>,
@@ -672,7 +670,10 @@ impl Database {
         let tx = conn.transaction()?;
         for fp in files {
             // A first manual match can replace an inferred ID that was never persisted.
-            tx.execute("INSERT OR IGNORE INTO media_telemetry (fingerprint) VALUES (?1)", params![fp])?;
+            tx.execute(
+                "INSERT OR IGNORE INTO media_telemetry (fingerprint) VALUES (?1)",
+                params![fp],
+            )?;
             tx.execute(
                 "INSERT INTO settings_kv (key, val, updated_at)
                  SELECT 'rematched/' || fingerprint, ?2, datetime('now') FROM media_telemetry
@@ -708,7 +709,12 @@ impl Database {
                 tmdb_id = excluded.tmdb_id,
                 genres_json = excluded.genres_json,
                 vote_average = excluded.vote_average;",
-            params![fingerprint, tmdb_id as i64, genres_json, vote_average as f64],
+            params![
+                fingerprint,
+                tmdb_id as i64,
+                genres_json,
+                vote_average as f64
+            ],
         )?;
         Ok(())
     }
@@ -982,8 +988,7 @@ impl Database {
             "finished" => {
                 conditions.push("completed = 1".to_string());
             }
-            "local" => {
-            }
+            "local" => {}
             _ => {}
         }
 
@@ -1089,7 +1094,8 @@ impl Database {
 
     pub fn get_all_excluded_paths(&self) -> Result<Vec<String>, DbError> {
         let conn = self.conn.lock();
-        let mut statement = conn.prepare("SELECT DISTINCT path FROM excluded_paths ORDER BY path")?;
+        let mut statement =
+            conn.prepare("SELECT DISTINCT path FROM excluded_paths ORDER BY path")?;
         let rows = statement.query_map([], |row| row.get(0))?;
         Ok(rows.collect::<Result<Vec<String>, _>>()?)
     }
@@ -1141,20 +1147,14 @@ impl Database {
             rows.collect::<Result<Vec<String>, _>>()?
         };
         self.purge_items_matching(&excluded_paths, min_size_bytes)
-            .map(|n| {
-                n + self
-                    .purge_items_outside_folders(&folder_roots)
-                    .unwrap_or(0)
-            })
+            .map(|n| n + self.purge_items_outside_folders(&folder_roots).unwrap_or(0))
     }
 
     fn purge_items_outside_folders(&self, folder_roots: &[String]) -> Result<usize, DbError> {
         let conn = self.conn.lock();
         let files: Vec<(String, String, String)> = {
             let mut stmt = conn.prepare("SELECT id, path, fingerprint FROM media_files")?;
-            let rows = stmt.query_map([], |row| {
-                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-            })?;
+            let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
             rows.collect::<Result<_, _>>()?
         };
         let mut ids_to_delete = Vec::new();
@@ -1695,7 +1695,12 @@ impl Database {
                audio_track_id = COALESCE(?2, media_track_prefs.audio_track_id),
                sub_track_id = ?3,
                updated_at = ?4;",
-            params![fingerprint, audio_track_id, sub_track_id, Utc::now().to_rfc3339()],
+            params![
+                fingerprint,
+                audio_track_id,
+                sub_track_id,
+                Utc::now().to_rfc3339()
+            ],
         )?;
         Ok(())
     }
@@ -1918,7 +1923,9 @@ impl Database {
 
     pub fn history_bookmarks(&self) -> Result<std::collections::HashSet<String>, DbError> {
         let conn = self.conn.lock();
-        let mut stmt = conn.prepare("SELECT DISTINCT fingerprint FROM bookmarks WHERE category = 'History' COLLATE NOCASE")?;
+        let mut stmt = conn.prepare(
+            "SELECT DISTINCT fingerprint FROM bookmarks WHERE category = 'History' COLLATE NOCASE",
+        )?;
         let rows = stmt.query_map([], |row| row.get(0))?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
@@ -2294,7 +2301,6 @@ impl Database {
             ],
         )?;
 
-
         Ok(())
     }
 
@@ -2305,17 +2311,31 @@ impl Database {
     }
 
     /// Change just this path, even when other copies share its fingerprint.
-    pub fn apply_file_change(&self, old: &str, new: Option<&str>, title: Option<&str>) -> Result<(), DbError> {
+    pub fn apply_file_change(
+        &self,
+        old: &str,
+        new: Option<&str>,
+        title: Option<&str>,
+    ) -> Result<(), DbError> {
         let mut conn = self.conn.lock();
         let tx = conn.transaction()?;
         let old = normalize_path_string(old);
         if let Some(new) = new {
             let new = normalize_path_string(new);
-            tx.execute("DELETE FROM media_files WHERE path = ?1 AND path != ?2", params![new, old])?;
+            tx.execute(
+                "DELETE FROM media_files WHERE path = ?1 AND path != ?2",
+                params![new, old],
+            )?;
             tx.execute("UPDATE items SET title = COALESCE(?1, title) WHERE file_id IN (SELECT id FROM media_files WHERE path = ?2)", params![title, old])?;
-            tx.execute("UPDATE media_files SET path = ?1, folder_id = NULL WHERE path = ?2", params![new, old])?;
+            tx.execute(
+                "UPDATE media_files SET path = ?1, folder_id = NULL WHERE path = ?2",
+                params![new, old],
+            )?;
         } else {
-            tx.execute("DELETE FROM items WHERE file_id IN (SELECT id FROM media_files WHERE path = ?1)", params![old])?;
+            tx.execute(
+                "DELETE FROM items WHERE file_id IN (SELECT id FROM media_files WHERE path = ?1)",
+                params![old],
+            )?;
             tx.execute("DELETE FROM media_files WHERE path = ?1", params![old])?;
         }
         tx.commit()?;
@@ -2330,7 +2350,7 @@ impl Database {
             params![normalized],
         )?;
         conn.execute(
-            "UPDATE items SET is_missing = 1 WHERE fingerprint IN (SELECT fingerprint FROM media_files WHERE path = ?1);",
+            "UPDATE items SET is_missing = 1 WHERE file_id IN (SELECT id FROM media_files WHERE path = ?1);",
             params![normalized],
         )?;
         Ok(())
@@ -2528,7 +2548,10 @@ impl Database {
         for r in rows {
             let item = r?;
             let path_p = Path::new(&item.file_path);
-            if !excludes.iter().any(|ex| path_is_within(path_p, Path::new(ex))) {
+            if !excludes
+                .iter()
+                .any(|ex| path_is_within(path_p, Path::new(ex)))
+            {
                 items.push(item);
             }
         }
@@ -2592,7 +2615,10 @@ impl Database {
         for r in rows {
             let item = r?;
             let path_p = Path::new(&item.file_path);
-            if !excludes.iter().any(|ex| path_is_within(path_p, Path::new(ex))) {
+            if !excludes
+                .iter()
+                .any(|ex| path_is_within(path_p, Path::new(ex)))
+            {
                 items.push(item);
             }
         }
@@ -2819,7 +2845,10 @@ impl Database {
         Ok(())
     }
 
-    pub fn get_series_metadata_cache(&self, series_key: &str) -> Result<Option<(String, i64)>, DbError> {
+    pub fn get_series_metadata_cache(
+        &self,
+        series_key: &str,
+    ) -> Result<Option<(String, i64)>, DbError> {
         let conn = self.conn.lock();
         let res = conn
             .query_row(
@@ -2833,9 +2862,8 @@ impl Database {
 
     pub fn get_all_series_metadata_cache(&self) -> Result<Vec<(String, String, i64)>, DbError> {
         let conn = self.conn.lock();
-        let mut stmt = conn.prepare(
-            "SELECT series_key, json_data, fetched_at FROM series_metadata_cache;",
-        )?;
+        let mut stmt =
+            conn.prepare("SELECT series_key, json_data, fetched_at FROM series_metadata_cache;")?;
         let rows = stmt
             .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
             .collect::<Result<Vec<_>, _>>()?;
@@ -3022,9 +3050,15 @@ mod tests {
         for fp in &files {
             for prefix in ["tidb", "introdb", "web", "personal"] {
                 db.save_bookmark(&Bookmark {
-                    id: format!("{prefix}-{fp}"), fingerprint: fp.clone(), title: "Intro".into(),
-                    category: "intro".into(), start_secs: 4., end_secs: Some(22.), created_at: Utc::now(),
-                }).unwrap();
+                    id: format!("{prefix}-{fp}"),
+                    fingerprint: fp.clone(),
+                    title: "Intro".into(),
+                    category: "intro".into(),
+                    start_secs: 4.,
+                    end_secs: Some(22.),
+                    created_at: Utc::now(),
+                })
+                .unwrap();
             }
         }
         db.set_kv("tvdb/a", "123").unwrap();
@@ -3313,9 +3347,14 @@ mod tests {
         };
         db.batch_upsert_scanned_files(&[rec]).unwrap();
         db.seed_media_tmdb_if_unset("fp_old", 550).unwrap();
-        db.update_media_tmdb("fp_old", 550, &["Drama".into()], 8.4).unwrap();
+        db.update_media_tmdb("fp_old", 550, &["Drama".into()], 8.4)
+            .unwrap();
         db.seed_media_tmdb_if_unset("fp_old", 999).unwrap();
-        let t_before = db.get_all_media_telemetry().unwrap().remove("fp_old").unwrap();
+        let t_before = db
+            .get_all_media_telemetry()
+            .unwrap()
+            .remove("fp_old")
+            .unwrap();
         assert_eq!(t_before.tmdb_id, Some(550));
         assert_eq!(t_before.genres, vec!["Drama".to_string()]);
 
@@ -3338,10 +3377,17 @@ mod tests {
         })
         .unwrap();
 
-        db.migrate_fingerprint("fp_old", "fp_new", 1256, 200).unwrap();
+        db.migrate_fingerprint("fp_old", "fp_new", 1256, 200)
+            .unwrap();
 
-        assert!(db.get_all_playback_positions().unwrap().contains_key("fp_new"));
-        assert!(!db.get_all_playback_positions().unwrap().contains_key("fp_old"));
+        assert!(db
+            .get_all_playback_positions()
+            .unwrap()
+            .contains_key("fp_new"));
+        assert!(!db
+            .get_all_playback_positions()
+            .unwrap()
+            .contains_key("fp_old"));
         assert_eq!(db.get_bookmarks("fp_new").unwrap().len(), 1);
         assert!(db.get_bookmarks("fp_old").unwrap().is_empty());
         let tele_after = db.get_all_media_telemetry().unwrap();
