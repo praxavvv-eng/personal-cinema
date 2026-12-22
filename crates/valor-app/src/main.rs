@@ -9,13 +9,13 @@ fn main() -> eframe::Result<()> {
         Err(_) => None,
     };
     let win_w = 1280.;
-    let win_h = 800.;
+    let win_h = 736.;
     let app_icon = eframe::icon_data::from_png_bytes(include_bytes!("../../../assets/cinema.png"))
         .unwrap_or_default();
 
     let native_options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("Personal Cinema")
+            .with_title("Lunar")
             .with_drag_and_drop(true)
             .with_icon(std::sync::Arc::new(app_icon))
             .with_inner_size([win_w, win_h])
@@ -26,7 +26,7 @@ fn main() -> eframe::Result<()> {
     };
 
     eframe::run_native(
-        "Personal Cinema",
+        "Lunar",
         native_options,
         Box::new(move |cc| Ok(Box::new(ValorShellApp::new(cc)?))),
     )

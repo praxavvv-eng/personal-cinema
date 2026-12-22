@@ -28,14 +28,14 @@ foreach ($file in 'PersonalCinema.exe','libmpv-2.dll','vulkan-1.dll') {
 }
 $notices = "$stage/ThirdParty.txt"
 @"
-Personal Cinema uses Valor, MIT, Copyright (c) 2026 harsheye. See LICENSE.
-Inter is bundled under the SIL Open Font License. TMDB's blue square is the original branding asset by Travis Bell, https://www.themoviedb.org/about/logos-attribution.
+Lunar uses Valor, MIT, Copyright (c) 2026 harsheye. See LICENSE.
+Be Vietnam Pro is bundled under the SIL Open Font License. TMDB's blue square is the original branding asset by Travis Bell, https://www.themoviedb.org/about/logos-attribution.
 The bundled libmpv runtime is the x86_64 build from https://github.com/zhongfly/mpv-winbuild/releases/tag/2026-12-21-af4a2cd749
 Build sources and scripts are at https://github.com/zhongfly/mpv-winbuild and https://github.com/mpv-player/mpv/tree/af4a2cd749 .
 Vulkan loader 1.4.370.0 is from https://sdk.lunarg.com/sdk/download/1.4.370.0/windows/VulkanRT-X64-1.4.370.0-Components.zip
 This package is for private use. Check the bundled components' source and redistribution requirements before distributing a copy.
 "@ | Set-Content $notices
-Get-Content -Raw libmpv/VulkanRT-License.txt,assets/Inter-OFL.txt,assets/mpv-copyright.txt,assets/GPL-3.txt | Add-Content $notices
+Get-Content -Raw libmpv/VulkanRT-License.txt,assets/BeVietnamPro-OFL.txt,assets/Lucide-LICENSE,assets/mpv-copyright.txt,assets/GPL-3.txt | Add-Content $notices
 $meta = cargo metadata --locked --format-version 1 --filter-platform x86_64-pc-windows-msvc | ConvertFrom-Json -AsHashtable
 if ($LASTEXITCODE -ne 0) {throw 'Cannot get component list'}
 foreach ($pkg in $meta.packages | Sort-Object name,version) {

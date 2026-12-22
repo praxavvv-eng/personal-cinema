@@ -1,5 +1,5 @@
 Unicode true
-Name "Personal Cinema"
+Name "Lunar"
 OutFile "${ROOT}\dist\PersonalCinema-Setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\Personal Cinema"
 RequestExecutionLevel user
@@ -13,7 +13,7 @@ Var ProgressTitle
 Var FinishTitle
 
 !define MUI_ICON "${ROOT}\assets\cinema.ico"
-!define MUI_WELCOMEPAGE_TITLE "$Action Personal Cinema"
+!define MUI_WELCOMEPAGE_TITLE "$Action Lunar"
 !define MUI_WELCOMEPAGE_TEXT "$Description"
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW ShowAction
 !insertmacro MUI_PAGE_WELCOME
@@ -22,7 +22,7 @@ Var FinishTitle
 !define MUI_INSTFILESPAGE_FINISHHEADER_TEXT "$FinishTitle"
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_TITLE "$FinishTitle"
-!define MUI_FINISHPAGE_TEXT "Personal Cinema is ready to use. Click Finish to close Setup."
+!define MUI_FINISHPAGE_TEXT "Lunar is ready to use. Click Finish to close Setup."
 !define MUI_FINISHPAGE_RUN "$INSTDIR\PersonalCinema.exe"
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
@@ -33,15 +33,15 @@ Function .onInit
   ; Earlier releases did not write an uninstall key.
   IfFileExists "$INSTDIR\PersonalCinema.exe" update
   StrCpy $Action "Install"
-  StrCpy $ProgressTitle "Installing Personal Cinema"
-  StrCpy $FinishTitle "Personal Cinema installed"
-  StrCpy $Description "Setup will install Personal Cinema for your Windows account and create a desktop shortcut.$\r$\n$\r$\nDestination folder$\r$\n$INSTDIR"
+  StrCpy $ProgressTitle "Installing Lunar"
+  StrCpy $FinishTitle "Lunar installed"
+  StrCpy $Description "Setup will install Lunar for your Windows account and create a desktop shortcut.$\r$\n$\r$\nDestination folder$\r$\n$INSTDIR"
   Return
 update:
   StrCpy $Action "Update"
-  StrCpy $ProgressTitle "Updating Personal Cinema"
-  StrCpy $FinishTitle "Personal Cinema updated"
-  StrCpy $Description "Setup found Personal Cinema in this folder.$\r$\n$INSTDIR$\r$\n$\r$\nQuit Personal Cinema before updating. Your library, watch history and settings will stay in place."
+  StrCpy $ProgressTitle "Updating Lunar"
+  StrCpy $FinishTitle "Lunar updated"
+  StrCpy $Description "Setup found Lunar in this folder.$\r$\n$INSTDIR$\r$\n$\r$\nQuit Lunar before updating. Your library, watch history and settings will stay in place."
 FunctionEnd
 
 Function ShowAction
@@ -56,7 +56,7 @@ Function CheckFile
 retry:
   System::Call 'kernel32::CreateFileW(w r0, i 0x40000000, i 0, p 0, i 3, i 0, p 0) p.r1'
   ${If} $1 == -1
-    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Setup cannot replace $0.$\r$\n$\r$\nQuit Personal Cinema. Check that you can write to this folder, then click Retry." /SD IDCANCEL IDRETRY retry
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Setup cannot replace $0.$\r$\n$\r$\nQuit Lunar. Check that you can write to this folder, then click Retry." /SD IDCANCEL IDRETRY retry
     SetErrorLevel 1
     Abort
   ${EndIf}
@@ -64,7 +64,7 @@ retry:
 done:
 FunctionEnd
 
-Section "Personal Cinema"
+Section "Lunar"
   SetShellVarContext current
   ; Check all destinations before replacing any part of the old installation.
   StrCpy $0 "$INSTDIR\PersonalCinema.exe"
@@ -81,19 +81,21 @@ Section "Personal Cinema"
   File "${ROOT}\dist\windows\README.md"
   File "${ROOT}\dist\windows\LICENSE"
   File "${ROOT}\dist\windows\ThirdParty.txt"
+  Delete "$DESKTOP\Personal Cinema.lnk"
+  Delete "$SMPROGRAMS\Personal Cinema.lnk"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
-  CreateShortcut "$DESKTOP\Personal Cinema.lnk" "$INSTDIR\PersonalCinema.exe"
-  CreateShortcut "$SMPROGRAMS\Personal Cinema.lnk" "$INSTDIR\PersonalCinema.exe"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\PersonalCinema" "DisplayName" "Personal Cinema"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\PersonalCinema" "DisplayVersion" "1.0.0"
+  CreateShortcut "$DESKTOP\Lunar.lnk" "$INSTDIR\PersonalCinema.exe"
+  CreateShortcut "$SMPROGRAMS\Lunar.lnk" "$INSTDIR\PersonalCinema.exe"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\PersonalCinema" "DisplayName" "Lunar"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\PersonalCinema" "DisplayVersion" "2.0.0"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\PersonalCinema" "DisplayIcon" "$INSTDIR\PersonalCinema.exe"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\PersonalCinema" "UninstallString" '"$INSTDIR\Uninstall.exe"'
 SectionEnd
 
 Section "Uninstall"
   SetShellVarContext current
-  Delete "$SMPROGRAMS\Personal Cinema.lnk"
-  Delete "$DESKTOP\Personal Cinema.lnk"
+  Delete "$SMPROGRAMS\Lunar.lnk"
+  Delete "$DESKTOP\Lunar.lnk"
   Delete "$INSTDIR\PersonalCinema.exe"
   Delete "$INSTDIR\libmpv-2.dll"
   Delete "$INSTDIR\vulkan-1.dll"

@@ -6,3 +6,5 @@ Objective: cinematic library first, then a low-distraction player, measured rend
 - Next A define shared tokens, fonts and controls in valor-ui. B branding, native shell, Home. C details, categories, metadata and preferences. D overlay and input. E playback and library performance. F Windows tests, visual inspection, packaging, notes and private v2.0.0 release. Preserve v1.0.0 release. No v2 checks yet.
 
 - A complete · UI tokens and custom typography, icon glyphs, gradients, focus and action controls in valor-ui. Bundled licensed Be Vietnam Pro and Lucide. Formatting checked, compilation deferred to Windows. Next B shell, identity, carousel and shelves.
+
+- B · Lunar 2 branding, logo, installer identity with existing path, native chrome, compact rail, real backdrop hero and visible horizontal shelves in shell_app/home.rs. fmt and locked metadata pass. Windows build pending. Next C replace category grid, details and settings, extend cached metadata.

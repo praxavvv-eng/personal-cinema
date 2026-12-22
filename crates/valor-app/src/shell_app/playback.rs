@@ -98,6 +98,7 @@ impl ValorShellApp {
             updated_at: chrono::Utc::now(),
         };
         if self.db.save_playback_position(&p).is_ok() {
+            self.shelves.dirty = true;
             self.positions.insert(p.fingerprint.clone(), p);
         } else {
             self.play.error = Some("Could not save playback position.".into());

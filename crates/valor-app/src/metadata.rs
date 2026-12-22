@@ -34,6 +34,8 @@ pub struct TmdbSeriesInfo {
     pub genres: Vec<String>,
     pub total_seasons: u32,
     pub total_episodes: u32,
+    #[serde(default)]
+    pub title_logo: Option<String>,
     pub poster: Option<String>,
     pub backdrop: Option<String>,
     pub seasons: BTreeMap<u32, u32>,

@@ -367,6 +367,7 @@ use valor_player::{
     PlaybackState as State, PlayerCommand as Cmd, PlayerEvent, PlayerService, PlayerSnapshot,
 };
 use valor_ui::{texture_cache::LruTextureCache, *};
+mod home;
 mod playback;
 const PAGES: [&str; 7] = [
     "Home",
@@ -415,6 +416,7 @@ impl Art {
     }
 }
 pub struct ValorShellApp {
+    shelves: home::Shelves,
     db: Arc<Database>,
     worker: Worker,
     roots: Roots,
@@ -485,6 +487,10 @@ impl ValorShellApp {
             None
         }));
         Ok(Self {
+            shelves: home::Shelves {
+                dirty: true,
+                ..Default::default()
+            },
             db,
             worker,
             roots,
@@ -522,6 +528,7 @@ impl ValorShellApp {
     }
     fn drain(&mut self) {
         while let Ok(lib) = self.worker.rx.try_recv() {
+            self.shelves.dirty = true;
             self.status = lib.status;
             let _ = self.send.send(Request::Library(lib.groups.clone()));
             self.groups = lib.groups.into_iter().map(Arc::new).collect();
@@ -538,6 +545,7 @@ impl ValorShellApp {
                 Update::Info(key, m) => {
                     self.issues.remove(&key);
                     self.hits.remove(&key);
+                    self.shelves.dirty = true;
                     self.meta.insert(key, m);
                 }
                 Update::Choices(key, h) => {
@@ -555,76 +563,6 @@ impl ValorShellApp {
                 self.art.ready.insert(key);
             } else {
                 self.art.failed.insert(key, Instant::now());
-            }
-        }
-    }
-    fn nav(&mut self, ui: &mut Ui) {
-        let width = ui.available_width();
-        let (r, _) = ui.allocate_exact_size(vec2(width, 76.), Sense::hover());
-        let c = r.left_center() + vec2(23., 0.);
-        ui.painter().circle_stroke(c, 13., Stroke::new(2., LIT));
-        ui.painter().add(egui::Shape::convex_polygon(
-            vec![c + vec2(-3., -6.), c + vec2(-3., 6.), c + vec2(7., 0.)],
-            LIT,
-            Stroke::NONE,
-        ));
-        ui.painter().text(
-            c + vec2(23., 0.),
-            Align2::LEFT_CENTER,
-            "Personal\nCinema",
-            FontId::proportional(16.),
-            WHITE,
-        );
-        for (i, name) in PAGES.iter().enumerate() {
-            if i == 2 || i == 6 {
-                ui.add_space(9.);
-                ui.separator();
-                ui.add_space(9.);
-            }
-            let (r, response) = ui.allocate_exact_size(vec2(width, 39.), Sense::click());
-            let on = self.page == i;
-            let hov = ui
-                .ctx()
-                .animate_bool_with_time(response.id, response.hovered(), 0.14);
-            let p = ui.painter();
-            if on || hov > 0. {
-                p.rect_filled(
-                    r,
-                    8,
-                    if on {
-                        Color32::from_rgb(54, 44, 35)
-                    } else {
-                        TILE.gamma_multiply(hov)
-                    },
-                );
-            }
-            if on {
-                p.rect_filled(
-                    Rect::from_center_size(r.left_center() + vec2(3., 0.), vec2(3., 18.)),
-                    2,
-                    LIT,
-                );
-            }
-            p.text(
-                r.left_center() + vec2(18., 0.),
-                Align2::LEFT_CENTER,
-                name,
-                FontId::proportional(15.),
-                if on {
-                    LIT
-                } else if hov > 0. {
-                    WHITE
-                } else {
-                    SOFT
-                },
-            );
-            if response
-                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .clicked()
-            {
-                self.page = i;
-                self.detail = None;
-                self.map = None;
             }
         }
     }
@@ -870,6 +808,10 @@ impl ValorShellApp {
             self.details(ui, &g);
             return;
         }
+        if self.page == 0 {
+            self.home(ui);
+            return;
+        }
         title(ui, PAGES[self.page]);
         ui.add_space(6.);
         if self.page == 1 {
@@ -962,26 +904,24 @@ impl eframe::App for ValorShellApp {
         }
         let bounds = ui.max_rect();
         ui.painter().rect_filled(bounds, 0, INK);
-        let width = if bounds.width() > 900. { 184. } else { 148. };
-        let mut left = bounds;
-        left.max.x = left.min.x + width;
-        ui.painter().rect_filled(left, 0, PANEL);
-        let mut nav = ui.new_child(
-            UiBuilder::new()
-                .max_rect(left.shrink2(vec2(10., 0.)))
-                .layout(Layout::top_down(Align::Min)),
-        );
-        ScrollArea::vertical()
-            .id_salt("rail")
-            .show(&mut nav, |ui| self.nav(ui));
+        let width = if bounds.width() > 900. { 88. } else { 78. };
+        let left = Rect::from_min_size(bounds.min, vec2(width, bounds.height()));
+        ui.painter().rect_filled(left, 0, INK);
+        let mut nav = ui.new_child(UiBuilder::new().max_rect(left));
+        self.nav(&mut nav);
         let mut body = bounds;
-        body.min.x = left.max.x;
-        let pad = if bounds.width() > 900. { 32. } else { 16. };
+        body.min.x += width;
+        let pad = if self.detail.is_some() || self.page == 0 {
+            0.
+        } else {
+            (body.width() * 0.04).clamp(20., 64.)
+        };
         let mut content = ui.new_child(
             UiBuilder::new()
                 .max_rect(body.shrink2(vec2(pad, 0.)))
                 .layout(Layout::top_down(Align::Min)),
         );
+        content.set_clip_rect(body);
         ScrollArea::vertical()
             .id_salt((self.page, &self.detail))
             .auto_shrink([false, false])

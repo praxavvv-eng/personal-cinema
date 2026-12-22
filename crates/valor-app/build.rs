@@ -70,12 +70,12 @@ BEGIN\n\
     BEGIN\n\
         BLOCK \"040904B0\"\n\
         BEGIN\n\
-            VALUE \"CompanyName\", \"Personal Cinema\"\n\
-            VALUE \"FileDescription\", \"Personal Cinema\"\n\
+            VALUE \"CompanyName\", \"Lunar\"\n\
+            VALUE \"FileDescription\", \"Lunar\"\n\
             VALUE \"FileVersion\", \"{version}\"\n\
-            VALUE \"InternalName\", \"Personal Cinema\"\n\
+            VALUE \"InternalName\", \"Lunar\"\n\
             VALUE \"OriginalFilename\", \"PersonalCinema.exe\"\n\
-            VALUE \"ProductName\", \"Personal Cinema\"\n\
+            VALUE \"ProductName\", \"Lunar\"\n\
             VALUE \"ProductVersion\", \"{version}\"\n\
         END\n\
     END\n\
