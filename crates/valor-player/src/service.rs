@@ -1189,10 +1189,21 @@ impl PlayerCore {
                     }
                 }
             }
-            PlayerCommand::LoadSubtitle { token, path } if token == active_token => self
-                .mpv()?
-                .command("sub-add", &[&path.to_string_lossy(), "select"])
-                .map_err(|e| e.to_string())?,
+            PlayerCommand::LoadSubtitle { token, path } if token == active_token => {
+                if !path.is_absolute()
+                    || !path.is_file()
+                    || path.to_string_lossy().starts_with(r"\\")
+                {
+                    return Err("Select a local subtitle file".into());
+                }
+                let mpv = self.mpv()?;
+                mpv.command("sub-add", &[&path.to_string_lossy(), "select"])
+                    .map_err(|e| e.to_string())?;
+                let _ = mpv.set_property("sub-visibility", true);
+                self.user_sub_track_id = mpv.get_property::<i64>("sid").ok();
+                self.user_subs_off = false;
+                self.auto_sub_resolved_path = self.active_path.clone();
+            }
             PlayerCommand::SetZoomToFill { token, enabled } if token == active_token => {
                 let panscan = if enabled { 1.0 } else { 0.0 };
                 let _ = self.mpv()?.set_property("panscan", panscan);
@@ -3199,4 +3210,137 @@ fn native_gl_proc(_: &(), name: &str) -> *mut c_void {
 #[cfg(not(any(windows, unix)))]
 fn native_gl_proc(_: &(), _: &str) -> *mut c_void {
     std::ptr::null_mut()
+}
+
+#[cfg(test)]
+mod local_tests {
+    use super::*;
+    use PlayerCommand as C;
+    fn await_state(
+        player: &PlayerService,
+        label: &str,
+        check: impl Fn(&PlayerSnapshot) -> bool,
+    ) -> PlayerSnapshot {
+        let start = Instant::now();
+        loop {
+            player.pump();
+            let s = player.snapshot().read().clone();
+            assert_ne!(
+                s.state,
+                PlaybackState::Error,
+                "{label} failed {:?}",
+                s.error_message
+            );
+            if check(&s) {
+                return s;
+            }
+            assert!(start.elapsed().as_secs() < 10, "{label} timed out {s:?}");
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    }
+    #[test]
+    #[ignore = "uses the local multitrack fixture created by packaging/test-media.ps1"]
+    fn offline_tracks_seek_and_advance() {
+        let fixture = PathBuf::from(std::env::var_os("CINEMA_TEST_DIR").unwrap());
+        let mut player = PlayerService::spawn(None);
+        let first = fixture.join("EP1.mkv");
+        let second = fixture.join("EP2.mkv");
+        player
+            .send(C::Open {
+                paths: vec![first, second.clone()],
+                start_index: 0,
+                start_position_secs: 2.0,
+                origin: Default::default(),
+                server_started: false,
+            })
+            .unwrap();
+        let s = await_state(&player, "resume", |s| {
+            s.state == PlaybackState::Playing
+                && s.position_secs >= 1.9
+                && s.duration_secs > 10.
+                && s.tracks.iter().filter(|t| t.kind == "audio").count() == 2
+        });
+        let token = s.token;
+        player.send(C::Pause { token }).unwrap();
+        await_state(&player, "pause", |s| s.state == PlaybackState::Paused);
+        player
+            .send(C::Seek {
+                token,
+                seconds: 6.,
+                exact: true,
+            })
+            .unwrap();
+        await_state(&player, "seek", |s| {
+            (s.position_secs - 6.).abs() < 0.4
+                && player
+                    .core
+                    .lock()
+                    .mpv
+                    .as_ref()
+                    .and_then(|m| m.get_property::<f64>("time-pos").ok())
+                    .is_some_and(|t| (t - 6.).abs() < 0.4)
+        });
+        player
+            .send(C::SelectTrack {
+                token,
+                id: 2,
+                kind: "audio".into(),
+            })
+            .unwrap();
+        await_state(&player, "audio", |s| {
+            s.tracks
+                .iter()
+                .any(|t| t.kind == "audio" && t.id == 2 && t.selected)
+        });
+        player.send(C::DisableSubtitles { token }).unwrap();
+        await_state(&player, "subtitles off", |s| {
+            s.tracks.iter().any(|t| t.kind == "sub" && !t.selected)
+        });
+        player
+            .send(C::LoadSubtitle {
+                token,
+                path: fixture.join("extra/sub.srt"),
+            })
+            .unwrap();
+        await_state(&player, "external subtitles", |s| {
+            s.tracks
+                .iter()
+                .any(|t| t.kind == "sub" && t.external && t.selected)
+        });
+        player
+            .send(C::SelectTrack {
+                token,
+                id: 1,
+                kind: "sub".into(),
+            })
+            .unwrap();
+        await_state(&player, "embedded subtitles", |s| {
+            s.tracks
+                .iter()
+                .any(|t| t.kind == "sub" && !t.external && t.selected)
+        });
+        player.send(C::SetSpeed { token, speed: 2. }).unwrap();
+        player
+            .send(C::Seek {
+                token,
+                seconds: s.duration_secs - 1.,
+                exact: true,
+            })
+            .unwrap();
+        player.send(C::Play { token }).unwrap();
+        let next = await_state(&player, "auto advance", |s| {
+            s.path.as_deref() == Some(second.as_path()) && s.state == PlaybackState::Playing
+        });
+        assert_eq!(next.queue_index, 1);
+        assert_ne!(token, next.token);
+        player
+            .send(C::Seek {
+                token,
+                seconds: 9.,
+                exact: true,
+            })
+            .unwrap();
+        assert!(player.snapshot().read().position_secs < 5.);
+        player.shutdown(Duration::from_secs(1));
+    }
 }

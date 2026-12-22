@@ -3700,7 +3700,6 @@ dependencies = [
  "libmpv2-sys",
  "parking_lot",
  "serde",
- "url",
  "valor-core",
 ]
 
