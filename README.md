@@ -22,7 +22,7 @@ Use the three dots on a detail page to correct a title for the whole series fold
 
 ## Player
 
-Tap Space to pause or play. Hold Space for 2× and release to restore the prior speed. Left and Right seek by 10 seconds by default. Up and Down adjust volume. M mutes. N and P change episode. F, F11 or double click toggles fullscreen. Esc exits fullscreen, then returns to the library. Use the captions icon to select audio or embedded and external subtitles.
+Tap Space to pause or play. Hold Space for 2× and release to restore the prior speed. Left and Right seek by 10 seconds by default. Up and Down adjust volume. M mutes. N and P change episode. F, F11 or double click toggles fullscreen. Esc exits fullscreen, then returns to the library. The wave icon selects an audio track. Use the captions icon for embedded or external subtitles.
 
 Settings > Playback controls the hide delay (1 to 5 seconds), seek interval (5, 10 or 15 seconds), default speed and sizing. Fit keeps the whole image visible. Fill crops to the window. Original displays video at native dimensions. Subtitles & audio includes text size, outline and language preferences. Settings > About estimates start time from Play to the frame after a fresh nonblack center sample. A dark opening can delay or suppress the estimate. No measurements are sent anywhere.
 

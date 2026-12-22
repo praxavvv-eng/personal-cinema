@@ -23,3 +23,7 @@ Objective: cinematic library first, then a low-distraction player, measured rend
 - F · Downloaded 51093798690 into outputs/Lunar-v2.0.0, verified outer digest, SHA256SUMS, extracted content, version and architecture. Launch confirmation pending for this build. Next inspect Home, category, detail, Settings, player, fullscreen and About startup estimate. No user content in release assets.
 
 - F · Actual Home, category and series captures on 663caee showed cached content, direct play and windowed pause. User confirmed frozen/smaller fullscreen. Center the launch window, shorten poster metadata, keep borderless WGL composed with one extra row outside the mpv viewport. Preserve cached episodes on partial TMDB refresh (API timed out). Next rerun CI and retest live before publishing.
+
+- F follow-up · User reported cramped transport icons, poor spacing and basic popups after testing 663caee. e7529ec build in progress. Next split controls into volume, centered transport and right-hand options, redesign all player popups and validate on Windows before release.
+
+- F · playback.rs centers transport between independent volume and options groups, puts timestamps on the timeline, adds four anchored menus, readable track names, checkmarks and larger hit areas. Added track label regression test and updated README. Next validate latest CI and actual playback including fullscreen on laptop.

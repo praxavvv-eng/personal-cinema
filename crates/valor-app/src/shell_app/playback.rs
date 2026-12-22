@@ -23,6 +23,148 @@ struct Tracks {
     sub: Option<(i64, String)>,
     off: bool,
 }
+// All player menus use the same anchor, spacing and selected state.
+fn flyout(ui: &mut Ui, code: &str, title: &str, size: f32, width: f32, body: impl FnOnce(&mut Ui)) {
+    let button = tool(ui, code, title, size);
+    let popup = egui::Popup::from_toggle_button_response(&button)
+        .align(egui::emath::RectAlign::TOP_END)
+        .align_alternatives(&[])
+        .gap(46.)
+        .width(width)
+        .frame(
+            Frame::new()
+                .fill(Color32::from_rgba_unmultiplied(21, 21, 26, 250))
+                .corner_radius(17)
+                .inner_margin(10)
+                .stroke(Stroke::new(1., Color32::from_white_alpha(28)))
+                .shadow(ui.visuals().popup_shadow),
+        );
+    if popup.is_open() {
+        let c = button.rect.center();
+        ui.painter().rect_filled(
+            Rect::from_center_size(c + vec2(0., size * 0.44), vec2(16., 3.)),
+            2,
+            ui.visuals().hyperlink_color,
+        );
+    }
+    popup.show(|ui| {
+        ui.set_width(width - 20.);
+        ui.spacing_mut().item_spacing = vec2(0., 3.);
+        let (heading, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.), Sense::hover());
+        glyph(
+            ui.painter(),
+            heading.left_center() + vec2(19., -2.),
+            code,
+            18.,
+            ui.visuals().hyperlink_color.lerp_to_gamma(WHITE, 0.32),
+        );
+        ui.painter().text(
+            heading.left_center() + vec2(39., -2.),
+            Align2::LEFT_CENTER,
+            title,
+            bold(15.),
+            WHITE,
+        );
+        ui.painter().hline(
+            heading.x_range().shrink(8.),
+            heading.bottom(),
+            Stroke::new(1., Color32::from_white_alpha(24)),
+        );
+        ui.add_space(4.);
+        let max_h = (ui.ctx().content_rect().height() - 215.).clamp(112., 360.);
+        ScrollArea::vertical()
+            .id_salt(title)
+            .max_height(max_h)
+            .auto_shrink([false, true])
+            .show(ui, body);
+    });
+}
+fn option_row(ui: &mut Ui, name: &str, note: &str, active: bool) -> bool {
+    let height = if note.is_empty() { 38. } else { 54. };
+    let (r, response) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
+    let hover = focus(ui, &response, r, 10);
+    let a = ui.visuals().hyperlink_color;
+    let p = ui.painter();
+    if active {
+        p.rect_filled(r, 10, a.gamma_multiply(0.24));
+    }
+    if hover > 0. {
+        p.rect_filled(r, 10, Color32::from_white_alpha((hover * 24.) as u8));
+    }
+    let text_pos = r.left_center() + vec2(13., if note.is_empty() { 0. } else { -9. });
+    label_at(
+        ui,
+        Rect::from_min_size(text_pos - vec2(0., 10.), vec2(r.width() - 56., 20.)),
+        name,
+        14.,
+        WHITE,
+    );
+    if !note.is_empty() {
+        label_at(
+            ui,
+            Rect::from_min_size(text_pos + vec2(0., 9.), vec2(r.width() - 56., 18.)),
+            note,
+            12.,
+            SOFT,
+        );
+    }
+    if active {
+        glyph(
+            p,
+            r.right_center() - vec2(22., 0.),
+            icon::CHECK,
+            19.,
+            a.lerp_to_gamma(WHITE, 0.48),
+        );
+    }
+    if response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
+    {
+        ui.close();
+        true
+    } else {
+        false
+    }
+}
+fn track_text(t: &valor_player::PlayerTrack) -> (String, String) {
+    let code = valor_core::normalize_language_code(t.language.as_deref(), t.title.as_deref());
+    let language = valor_core::ISO_639_TABLE
+        .iter()
+        .find(|l| l.canonical_iso639_2t == code)
+        .map(|l| l.english_name)
+        .or(t.language.as_deref())
+        .unwrap_or("");
+    let title = t
+        .title
+        .as_deref()
+        .unwrap_or("")
+        .split('|')
+        .next()
+        .unwrap_or("")
+        .trim();
+    let name = if language.is_empty() || language == "und" {
+        format!("Track {}", t.id)
+    } else {
+        language.to_owned()
+    };
+    let detail = if title.is_empty() || title.eq_ignore_ascii_case(&name) {
+        t.codec.as_deref().unwrap_or("").to_uppercase()
+    } else {
+        title.strip_prefix(&name).unwrap_or(title).trim().to_owned()
+    };
+    let mut fields = vec![format!("Track {}", t.id)];
+    if name == fields[0] {
+        fields.clear()
+    }
+    if t.external {
+        fields.push("External".into())
+    }
+    if !detail.is_empty() {
+        fields.push(detail)
+    }
+    (name, fields.join("   ·   "))
+}
 impl ValorShellApp {
     fn command(&mut self, c: Cmd) {
         if let Err(e) = self.player.send(c) {
@@ -317,53 +459,55 @@ impl ValorShellApp {
             self.release_hold(token, true)
         }
     }
-    fn track_menu(&mut self, ui: &mut Ui, s: &PlayerSnapshot) {
+    fn track_menu(&mut self, ui: &mut Ui, s: &PlayerSnapshot, size: f32, audio: bool) {
         let token = s.token;
-        ui.menu_button(RichText::new(icon::CAPTIONS).font(icons(20.)), |ui| {
-            ui.set_max_width(320.);
-            ScrollArea::vertical().max_height(300.).show(ui, |ui| {
-                for kind in ["audio", "sub"] {
-                    ui.strong(if kind == "audio" {
-                        "Audio"
+        let (kind, code, title) = if audio {
+            ("audio", icon::AUDIO_LINES, "Audio")
+        } else {
+            ("sub", icon::CAPTIONS, "Subtitles")
+        };
+        flyout(ui, code, title, size, 308., |ui| {
+            let mut tracks = s.tracks.iter().filter(|t| t.kind == kind).peekable();
+            if audio && tracks.peek().is_none() {
+                small(ui, "No audio tracks available");
+            }
+            if !audio
+                && option_row(
+                    ui,
+                    "Off",
+                    "",
+                    !s.tracks.iter().any(|v| v.kind == kind && v.selected),
+                )
+            {
+                let mut t = self.tracks();
+                t.off = true;
+                self.save_tracks(&t);
+                self.command(Cmd::DisableSubtitles { token });
+            }
+            for v in tracks {
+                let (name, info) = track_text(v);
+                if option_row(ui, &name, &info, v.selected) {
+                    let mut t = self.tracks();
+                    let choice = Some((v.id, v.language.clone().unwrap_or_default()));
+                    if audio {
+                        t.audio = choice
                     } else {
-                        "Subtitles"
-                    });
-                    if kind == "sub" && ui.button("Off").clicked() {
-                        let mut t = self.tracks();
-                        t.off = true;
-                        self.save_tracks(&t);
-                        self.command(Cmd::DisableSubtitles { token });
-                        ui.close();
-                    }
-                    for v in s.tracks.iter().filter(|v| v.kind == kind) {
-                        let name = format!(
-                            "{}  {}  {}",
-                            v.id,
-                            v.language.as_deref().unwrap_or(""),
-                            v.title.as_deref().or(v.codec.as_deref()).unwrap_or(kind)
-                        );
-                        if ui.selectable_label(v.selected, name).clicked() {
-                            let mut t = self.tracks();
-                            let choice = Some((v.id, v.language.clone().unwrap_or_default()));
-                            if kind == "audio" {
-                                t.audio = choice
-                            } else {
-                                t.off = false;
-                                if !v.external {
-                                    t.sub = choice;
-                                }
-                            }
-                            self.save_tracks(&t);
-                            self.command(Cmd::SelectTrack {
-                                token,
-                                id: v.id,
-                                kind: kind.into(),
-                            });
-                            ui.close();
+                        t.off = false;
+                        if !v.external {
+                            t.sub = choice;
                         }
                     }
+                    self.save_tracks(&t);
+                    self.command(Cmd::SelectTrack {
+                        token,
+                        id: v.id,
+                        kind: kind.into(),
+                    });
                 }
-                if ui.button("Open subtitle file…").clicked() {
+            }
+            if !audio {
+                ui.add_space(4.);
+                if option_row(ui, "Open subtitle file…", "", false) {
                     if let Some(path) = rfd::FileDialog::new()
                         .add_filter(
                             "Subtitles",
@@ -373,12 +517,9 @@ impl ValorShellApp {
                     {
                         self.command(Cmd::LoadSubtitle { token, path });
                     }
-                    ui.close();
                 }
-            });
+            }
         })
-        .response
-        .on_hover_text("Audio and subtitles");
     }
     pub(super) fn player_page(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
@@ -502,7 +643,7 @@ impl ValorShellApp {
         }
         let hovering = ctx.input(|i| {
             i.pointer.hover_pos().is_some_and(|pt| {
-                r.contains(pt) && (pt.y > r.bottom() - 94. || pt.y < r.top() + 56.)
+                r.contains(pt) && (pt.y > r.bottom() - 106. || pt.y < r.top() + 56.)
             })
         });
         let show = visible(
@@ -536,7 +677,7 @@ impl ValorShellApp {
             );
             fade(
                 &p,
-                Rect::from_min_max(r.left_bottom() - vec2(0., 135.), r.max),
+                Rect::from_min_max(r.left_bottom() - vec2(0., 165.), r.max),
                 Color32::TRANSPARENT,
                 Color32::from_black_alpha(222),
                 true,
@@ -552,7 +693,7 @@ impl ValorShellApp {
         let mut center = r;
         if show {
             center.min.y += 65.;
-            center.max.y -= 105.;
+            center.max.y -= 112.;
         }
         let click = ui.interact(center, ui.scope_id().with("screen"), Sense::click());
         // The first half of a double click must not pause the movie.
@@ -607,12 +748,13 @@ impl ValorShellApp {
             );
         }
         let bar = Rect::from_min_max(
-            r.left_bottom() + vec2(pad, -89.),
-            r.right_bottom() - vec2(pad, 10.),
+            r.left_bottom() + vec2(pad, -102.),
+            r.right_bottom() - vec2(pad, 14.),
         );
+        let accent = ui.visuals().hyperlink_color;
         let mut row = ui.new_child(
             UiBuilder::new()
-                .max_rect(bar)
+                .max_rect(bar.shrink2(vec2(if wide { 78. } else { 68. }, 0.)))
                 .layout(Layout::top_down(Align::Min)),
         );
         row.spacing_mut().item_spacing = vec2(if wide { 7. } else { 2. }, 4.);
@@ -665,123 +807,186 @@ impl ValorShellApp {
             WHITE,
         );
 
-        row.horizontal(|ui| {
-            let size = if wide { 38. } else { 32. };
-            if s.queue.len() > 1
-                && ui
-                    .add_enabled_ui(s.queue_index > 0, |ui| {
-                        tool(ui, icon::SKIP_BACK, "Previous  P", size)
-                    })
-                    .inner
-                    .clicked()
-            {
-                self.skip_item(&s, false);
-            }
-            let step = self.prefs.interval;
-            if tool(ui, icon::REWIND, &format!("Back {step}s  ←"), size).clicked() {
-                self.seek_by(&s, -1)
-            }
-            let paused = s.state == State::Paused;
-            if tool(
-                ui,
-                if paused { icon::PLAY } else { icon::PAUSE },
-                "Play or pause  Space",
-                size + 5.,
-            )
-            .clicked()
-            {
-                self.command(Cmd::Toggle { token })
-            }
-            if tool(ui, icon::FAST_FORWARD, &format!("Forward {step}s  →"), size).clicked() {
-                self.seek_by(&s, 1)
-            }
-            if s.queue.len() > 1
-                && ui
-                    .add_enabled_ui(s.queue_index + 1 < s.queue.len(), |ui| {
-                        tool(ui, icon::SKIP_FORWARD, "Next  N", size)
-                    })
-                    .inner
-                    .clicked()
-            {
-                self.skip_item(&s, true);
-            }
-            if tool(
-                ui,
-                if s.muted {
-                    icon::VOLUME_X
-                } else {
-                    icon::VOLUME_2
-                },
-                "Mute  M",
-                size,
-            )
-            .clicked()
-            {
-                self.command(Cmd::SetMute {
-                    token,
-                    muted: !s.muted,
-                })
-            }
-            ui.spacing_mut().slider_width = if wide { 82. } else { 55. };
-            let mut volume = s.volume;
-            if ui
-                .add(egui::Slider::new(&mut volume, 0.0..=100.).show_value(false))
-                .on_hover_text("Volume  ↑ ↓")
-                .changed()
-            {
-                self.command(Cmd::SetVolume { token, volume });
-            }
-            ui.label(
-                RichText::new(format!("{}   /   {}", clock(at), clock(s.duration_secs)))
-                    .font(medium(12.)),
+        for (x, secs, anchor) in [
+            (bar.left(), at, Align2::LEFT_CENTER),
+            (bar.right(), s.duration_secs, Align2::RIGHT_CENTER),
+        ] {
+            p.text(
+                pos2(x, seek.center().y),
+                anchor,
+                clock(secs),
+                medium(if wide { 14. } else { 12. }),
+                WHITE,
             );
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if tool(
-                    ui,
-                    if self.play.full {
-                        icon::MINIMIZE
-                    } else {
-                        icon::MAXIMIZE
-                    },
-                    "Fullscreen  F",
-                    size,
-                )
+        }
+        let size = if wide { 43. } else { 34. };
+        let gap = if wide { 8. } else { 2. };
+        let mid = pos2(bar.center().x, bar.bottom() - size * 0.5 - 5.);
+        let count = if s.queue.len() > 1 { 5. } else { 3. };
+        let center_width = count * size + (count - 1.) * gap + 10.;
+        let mut make_row = |area: Rect, right: bool| {
+            let mut child = ui.new_child(UiBuilder::new().max_rect(area).layout(if right {
+                Layout::right_to_left(Align::Center)
+            } else {
+                Layout::left_to_right(Align::Center)
+            }));
+            child.spacing_mut().item_spacing.x = gap;
+            child
+        };
+        let middle = Rect::from_center_size(mid, vec2(center_width, size + 10.));
+        let mut transport = make_row(middle, false);
+        let step = self.prefs.interval;
+        if s.queue.len() > 1
+            && transport
+                .add_enabled_ui(s.queue_index > 0, |ui| {
+                    tool(ui, icon::SKIP_BACK, "Previous episode  P", size)
+                })
+                .inner
                 .clicked()
-                {
-                    self.full(&ctx)
-                }
-                ui.visuals_mut().button_frame = false;
-                ui.spacing_mut().button_padding = vec2(7., 7.);
-                ui.menu_button(RichText::new(icon::RATIO).font(icons(19.)), |ui| {
-                    for (i, name) in settings::FITS.iter().enumerate() {
-                        if ui.selectable_label(self.prefs.fit == i, *name).clicked() {
-                            self.prefs.fit = i;
-                            self.display_options(token);
-                            self.save_prefs(&ctx);
-                            ui.close();
-                        }
-                    }
+        {
+            self.skip_item(&s, false);
+        }
+        if tool(
+            &mut transport,
+            icon::REWIND,
+            &format!("Back {step}s  ←"),
+            size,
+        )
+        .clicked()
+        {
+            self.seek_by(&s, -1)
+        }
+        let paused = s.state == State::Paused;
+        let (box_rect, toggle) =
+            transport.allocate_exact_size(egui::Vec2::splat(size + 10.), Sense::click());
+        let hot = focus(&transport, &toggle, box_rect, 28);
+        p.circle_filled(box_rect.center(), size * 0.5 + hot * 2., WHITE);
+        glyph(
+            &p,
+            box_rect.center() + vec2(if paused { 1.5 } else { 0. }, 0.),
+            if paused { icon::PLAY } else { icon::PAUSE },
+            size * 0.55,
+            INK,
+        );
+        if toggle
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text("Play or pause  Space")
+            .clicked()
+        {
+            self.command(Cmd::Toggle { token })
+        }
+        if tool(
+            &mut transport,
+            icon::FAST_FORWARD,
+            &format!("Forward {step}s  →"),
+            size,
+        )
+        .clicked()
+        {
+            self.seek_by(&s, 1)
+        }
+        if s.queue.len() > 1
+            && transport
+                .add_enabled_ui(s.queue_index + 1 < s.queue.len(), |ui| {
+                    tool(ui, icon::SKIP_FORWARD, "Next episode  N", size)
                 })
-                .response
-                .on_hover_text("Video size");
-                ui.menu_button(RichText::new(icon::GAUGE).font(icons(19.)), |ui| {
-                    for speed in [0.5, 0.75, 1., 1.25, 1.5, 1.75, 2.] {
-                        if ui
-                            .selectable_label(s.speed == speed, format!("{speed}×"))
-                            .clicked()
-                        {
-                            self.command(Cmd::SetSpeed { token, speed });
-                            self.play.speed = speed;
-                            self.toast(format!("{speed}×"));
-                            ui.close();
-                        }
-                    }
-                })
-                .response
-                .on_hover_text(format!("Playback speed  {}×", s.speed));
-                self.track_menu(ui, &s);
+                .inner
+                .clicked()
+        {
+            self.skip_item(&s, true);
+        }
+        let mut sound = make_row(
+            Rect::from_min_max(
+                pos2(bar.left(), middle.top()),
+                pos2(middle.left() - 5., middle.bottom()),
+            ),
+            false,
+        );
+        if tool(
+            &mut sound,
+            if s.muted {
+                icon::VOLUME_X
+            } else {
+                icon::VOLUME_2
+            },
+            "Mute  M",
+            size,
+        )
+        .clicked()
+        {
+            self.command(Cmd::SetMute {
+                token,
+                muted: !s.muted,
             });
+        }
+        sound.spacing_mut().slider_width = if wide { 108. } else { 70. };
+        sound.spacing_mut().interact_size.y = 27.;
+        sound.visuals_mut().slider_trailing_fill = true;
+        sound.visuals_mut().selection.bg_fill = accent;
+        sound.visuals_mut().widgets.inactive.fg_stroke.color = WHITE;
+        let mut volume = s.volume;
+        if sound
+            .add(
+                egui::Slider::new(&mut volume, 0.0..=100.)
+                    .show_value(false)
+                    .handle_shape(egui::style::HandleShape::Circle),
+            )
+            .on_hover_text(format!("Volume  {volume:.0}%   ↑ ↓"))
+            .changed()
+        {
+            self.command(Cmd::SetVolume { token, volume });
+        }
+        let mut side = make_row(
+            Rect::from_min_max(
+                pos2(middle.right() + 5., middle.top()),
+                pos2(bar.right(), middle.bottom()),
+            ),
+            true,
+        );
+        if tool(
+            &mut side,
+            if self.play.full {
+                icon::MINIMIZE
+            } else {
+                icon::MAXIMIZE
+            },
+            "Fullscreen  F",
+            size,
+        )
+        .clicked()
+        {
+            self.full(&ctx)
+        }
+        flyout(&mut side, icon::RATIO, "Video size", size, 262., |ui| {
+            let hints = [
+                "Show the complete picture",
+                "Crop to fill the screen",
+                "Use the source resolution",
+            ];
+            for (i, name) in settings::FITS.iter().enumerate() {
+                if option_row(ui, name, hints[i], self.prefs.fit == i) {
+                    self.prefs.fit = i;
+                    self.display_options(token);
+                    self.save_prefs(&ctx);
+                }
+            }
         });
+        flyout(&mut side, icon::GAUGE, "Playback speed", size, 220., |ui| {
+            for speed in [0.5, 0.75, 1., 1.25, 1.5, 1.75, 2.] {
+                let name = if speed == 1. {
+                    "1×    Normal".to_owned()
+                } else {
+                    format!("{speed}×")
+                };
+                if option_row(ui, &name, "", (s.speed - speed).abs() < 0.001) {
+                    self.command(Cmd::SetSpeed { token, speed });
+                    self.play.speed = speed;
+                    self.toast(format!("{speed}×"));
+                }
+            }
+        });
+        self.track_menu(&mut side, &s, size, true);
+        self.track_menu(&mut side, &s, size, false);
     }
 }
 
@@ -806,4 +1011,28 @@ fn feedback_does_not_reveal_transport() {
         }
     }
     assert!(visible(State::Paused, 5., 2., false, false, false));
+}
+
+#[test]
+fn readable_track_options() {
+    let track = valor_player::PlayerTrack {
+        id: 2,
+        language: Some("ko".into()),
+        title: Some("Korean HE-AAC 2.0 | release".into()),
+        ..Default::default()
+    };
+    let (name, detail) = track_text(&track);
+    assert_eq!(name, "Korean");
+    assert_eq!(detail, "Track 2   ·   HE-AAC 2.0");
+    let external = valor_player::PlayerTrack {
+        id: 3,
+        external: true,
+        language: Some("eng".into()),
+        codec: Some("srt".into()),
+        ..Default::default()
+    };
+    assert_eq!(
+        track_text(&external),
+        ("English".into(), "Track 3   ·   External   ·   SRT".into())
+    );
 }
