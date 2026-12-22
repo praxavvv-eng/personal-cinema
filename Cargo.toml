@@ -1,0 +1,29 @@
+[workspace]
+members = [
+    "crates/valor-core",
+    "crates/valor-library",
+    "crates/valor-skins",
+    "crates/valor-ui",
+    "crates/valor-walkthrough",
+    "crates/valor-app",
+    "crates/valor-player",
+    "crates/valor-cast",
+]
+resolver = "2"
+
+[workspace.package]
+version = "1.1.0"
+edition = "2021"
+license = "MIT"
+
+# Apple Silicon (aarch64-apple-darwin): native NEON is already on for arm64;
+# this keeps release binaries small and codegen predictable across platforms.
+# macOS framework link flags are emitted by crates/valor-app/build.rs
+# (Metal/OpenGL/CoreFoundation) — NOT here (`rustflags` under [target] in
+# Cargo.toml would be invalid; that key belongs in .cargo/config.toml).
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = true
