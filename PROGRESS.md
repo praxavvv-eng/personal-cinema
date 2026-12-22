@@ -1,18 +1,17 @@
 # Personal Cinema
 
-- Upstream is [harsheye/valor](https://github.com/harsheye/valor), default branch `rust`. Stable release [v1.1.0](https://github.com/harsheye/valor/releases/tag/v1.1.0) at `b74fb58be82c15fbc25127cddcc927be4bc51acf`. MIT copyright 2026 harsheye.
-- Imported native workspace, assets and packaging in e608227. Upstream binaries, runtime DB, skeleton, and unrelated workflows excluded. Local upstream remote is fetch-only.
-- [Original Windows verification](https://github.com/praxavvv-eng/personal-cinema/actions/runs/50976202571) uses the exact upstream commit with Windows x64 MSVC.
-- Target is an isolated Windows build retaining Valor’s eframe/Glow shell, libmpv service and framebuffer, SQLite schema, fingerprinting, scanner, watcher and TMDB data flow. The private default branch is `main`.
+## Release checkpoint
 
-- Original Windows build passed. Removed casting, servers, network cache, remote transports, music and multi-skin modules. Scanner and watcher share the same video ingestion path.
-- Added shared folder grouping and number parsing, named root watchers, offline reconciliation, sticky TMDB choices, episode mapping, season fetches, Windows Credential Manager, cached images and regression tests. Windows library tests in progress.
-- Connected unified egui navigation, settings, artwork, matching, series pages, progress, track controls and the original GL video surface. The first component build flagged an obsolete history-thumbnail filter. Removed that filter.
-- Added real libmpv null-output integration checks for offline multitrack seek, resume and automatic advancement. Added egui resize and scaling coverage and a persistent three-episode folder test. Project-local Rust 1.100.1 runs formatting and resolves Cargo.lock. Windows Actions performs MSVC compilation, tests, Clippy and packaging.
-- Windows x64 build, headless UI, metadata, watcher, real multitrack test and Clippy passed in run 50981211547. The move test left an incomplete marker in place. It now tests both the deferred and stable states. CI on main is the source of final packaging results.
+- [v1.0.0](https://github.com/praxavvv-eng/personal-cinema/releases/tag/v1.0.0) is the Windows x64 release from `1c9b3c895f67127d0be69a488f804d1cabb01b1d` on the private default branch `main`. Use the tag to reproduce the published EXE. The follow-up commit records verification only.
+- [Windows run 51009640299](https://github.com/praxavvv-eng/personal-cinema/actions/runs/51009640299) passed formatting, release compilation, 30 unit tests, three database integration tests, the separate multitrack libmpv test and Clippy. The runner verified the native imports, six staged files, NSIS installation, same-version upgrade and uninstall. The release assets matched the local SHA-256 hashes.
+- See [Test Results](TEST_RESULTS.md) for measured timings, the remaining Rustls deprecation warning, and the boundary between headless and physical checks. See [Release Notes](RELEASE_NOTES.md) for first use, limitations and controls.
 
-## Windows release checkpoint
+## Source and milestones
 
-Commit 44f0810 built successfully in [run 50982307984](https://github.com/praxavvv-eng/personal-cinema/actions/runs/50982307984). All 30 unit tests and the separate libmpv integration test passed. NSIS failed to resolve the relative executable path. Packaging now passes a fully qualified Windows root to NSIS, validates the staged files, and checks silent install, upgrade and uninstall on a disposable hosted runner. [Run 51005408495](https://github.com/praxavvv-eng/personal-cinema/actions/runs/51005408495) verified all three operations on 5a9c394. Pre-release inspection found a dependency on VCRUNTIME140.dll. The next build links the runtime statically and checks x64 imports in both binaries. It also covers close/reopen with a paused playback snapshot and runs the existing database integration suite. Use the newest successful runtime-checked build for distribution.
+- Baseline [harsheye/valor](https://github.com/harsheye/valor) default branch `rust`, stable [v1.1.0](https://github.com/harsheye/valor/releases/tag/v1.1.0), commit `b74fb58be82c15fbc25127cddcc927be4bc51acf`. [Original Windows build](https://github.com/praxavvv-eng/personal-cinema/actions/runs/50976202571) passed before customization. Import e608227 keeps the original MIT notice and excludes upstream binaries and runtime data. The local upstream remote is fetch-only.
+- a2c36de separated the local playback, scanner and GL shell from streaming, servers, music, sharing, casting and alternate skins. 7a99b52 added folder grouping, incremental synchronization, persistent TMDB choices, episode mapping, artwork and Windows Credential Manager. fffa497 connected the unified egui library, player and per-user package.
+- The interrupted build at 44f0810 passed 31 tests, then failed on NSIS paths. 5a9c394 fixed absolute payload paths and added installer lifecycle checks. 5ac9285 statically linked the Microsoft runtime, verified imports and added restart and database coverage. bc7209d fixed fullscreen double-click and local playback defaults. 1c9b3c8 added the pinned Vulkan loader and its license.
 
-The player now uses local buffering limits from initialization, reports local file errors and defers single-click pause until a fullscreen double-click can be ruled out. The packaged libmpv PE also imports vulkan-1.dll. Include the pinned LunarG x64 loader and license in the installer and portable package. Validate all three binaries and six installed files before tagging.
+## Future verification
+
+No source or packaging task is pending for this release. A live TMDB key is still needed to check online results. See the test report for display, audio and physical drive checks. Keep credentials in the app's Settings. Never include local media, credentials, caches or binaries in Git.
