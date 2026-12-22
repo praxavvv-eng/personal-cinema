@@ -5,6 +5,27 @@ $root=(Get-Location).ProviderPath
 $stage=Join-Path $root 'dist\windows'
 New-Item -ItemType Directory $stage -Force | Out-Null
 Copy-Item -LiteralPath 'target/release/PersonalCinema.exe','libmpv/libmpv-2.dll','README.md','LICENSE' -Destination $stage -Force
+# Use the MSVC tools already needed for building the x64 Rust workspace.
+$dumpbin = (Get-Command dumpbin.exe -ErrorAction SilentlyContinue).Source
+if (!$dumpbin) {
+    $vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe'
+    $dumpbin = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -find 'VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe' | Select-Object -First 1
+}
+if (!$dumpbin) {throw 'MSVC dumpbin.exe is required for runtime verification'}
+foreach ($file in 'PersonalCinema.exe','libmpv-2.dll') {
+    $binary = Join-Path $stage $file
+    $info = & $dumpbin /nologo /headers /dependents $binary
+    if ($LASTEXITCODE -ne 0 -or !($info -match '8664 machine')) {throw "Expected an x64 binary for $file"}
+    $imports = @($info | ForEach-Object {if ($_.Trim() -match '^[\w.-]+\.dll$') { $_.Trim() }})
+    if (!$imports.Count -or ($file -eq 'PersonalCinema.exe' -and $imports -notcontains 'libmpv-2.dll')) {throw "Failed to verify library imports for $file"}
+    foreach ($dll in $imports) {
+        if ($dll -match '^(vcruntime|msvcp|concrt)[0-9]+') {throw "Unexpected MSVC runtime dependency $dll"}
+        if ($dll -notmatch '^(api-ms-|ext-ms-)' -and $dll -ne 'libmpv-2.dll' -and !(Test-Path -LiteralPath "$env:windir\System32\$dll")) {
+            throw "Missing runtime dependency $dll for $file"
+        }
+    }
+    Write-Output "Verified x64 imports for $file ($($imports -join ', '))"
+}
 $notices = "$stage/ThirdParty.txt"
 @"
 Personal Cinema uses Valor, MIT, Copyright (c) 2026 harsheye. See LICENSE.

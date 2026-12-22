@@ -4,7 +4,7 @@ Personal Cinema 1.0 is a local movie and series player for Windows x64, based on
 
 ## Start watching
 
-Run PersonalCinema-Setup.exe to install for your Windows account, or extract the entire portable ZIP into a folder and run PersonalCinema.exe. Keep libmpv-2.dll beside it. Both packages use the same per-user library. These builds are unsigned. Windows may show an unfamiliar publisher warning.
+Run PersonalCinema-Setup.exe to install for your Windows account, or extract the entire portable ZIP into a folder and run PersonalCinema.exe. Keep libmpv-2.dll beside it. The Windows x64 build links the Microsoft C runtime statically. Both packages use the same per-user library. These builds are unsigned. Windows may show an unfamiliar publisher warning.
 
 Open Settings and choose a separate local root for each category you use. Keep one series per folder. Either of these layouts works.
 
@@ -34,7 +34,7 @@ Use Windows x64, Visual Studio Build Tools with Desktop development with C++ and
     $env:Path="$PWD\libmpv;$env:Path"
     cargo fmt --all -- --check
     cargo build --release --locked --workspace
-    cargo test --release --locked --workspace --lib --no-fail-fast
+    cargo test --release --locked --workspace --tests --no-fail-fast
     ./packaging/test-media.ps1
     cargo clippy --release --locked --workspace --all-targets --no-deps
     ./packaging/build-windows.ps1

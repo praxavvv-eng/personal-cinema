@@ -1381,6 +1381,29 @@ mod layout_tests {
                 assert!(primitives.iter().all(|p| p.clip_rect.is_finite()));
             }
         }
+        // Exercise the real shutdown path with an in-progress player snapshot.
+        app.playing = Some(app.groups[0].clone());
+        let video = &app.groups[0].files[1];
+        let fp = video.item.fingerprint.clone();
+        {
+            let snapshot = app.player.snapshot();
+            let mut state = snapshot.write();
+            state.path = Some(PathBuf::from(&video.item.file_path));
+            state.state = State::Paused;
+            state.position_secs = 81.25;
+            state.duration_secs = 600.;
+        }
+        app.db
+            .set_kv("roots", &serde_json::to_string(&app.roots).unwrap())
+            .unwrap();
         app.on_exit(None);
+        drop(app);
+        let mut reopened = ValorShellApp::new_at(ctx, tmp.path().to_owned(), false).unwrap();
+        assert_eq!(reopened.roots[2], root);
+        let groups = valor_library::catalog::groups(&reopened.db, &reopened.roots).unwrap();
+        let (video, position) = reopened.latest(&groups[0]).unwrap();
+        assert_eq!(video.item.fingerprint, fp);
+        assert_eq!(position.position_secs, 81.25);
+        reopened.on_exit(None);
     }
 }

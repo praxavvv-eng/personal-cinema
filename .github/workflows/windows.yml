@@ -25,7 +25,7 @@ jobs:
       - run: cargo fmt --all -- --check
       - id: build
         run: cargo build --release --locked --workspace --keep-going
-      - run: cargo test --release --locked --workspace --lib --no-fail-fast
+      - run: cargo test --release --locked --workspace --tests --no-fail-fast -- --nocapture
       - if: "!cancelled() && steps.build.outcome == 'success'"
         run: ./packaging/test-media.ps1
       - if: "!cancelled() && steps.build.outcome == 'success'"
