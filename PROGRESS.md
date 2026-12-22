@@ -33,3 +33,5 @@ Objective: cinematic library first, then a low-distraction player, measured rend
 - F · Home swipe screenshot showed the native horizontal scrollbar across the row. Set all Home shelves to AlwaysHidden; scrolling, chevrons and per-title progress remain separate. Next verify 3bb38d3 playback before combining any more fixes and rebuilding.
 
 - F · 3bb38d3 passed Windows run 51098665611 (37 workspace + 1 media). Added a rendered scroll regression test for 210 px offset with no thumb, isolated to horizontal Home shelves. Next run combined verification, physical fullscreen and menu retest, then release.
+
+- F · Live 3bb38d3 retest passed Home, category, season detail, Settings, windowed video and two fullscreen entries with native restore. Full image advanced, controls hid, isolated −10s and separate audio/subtitle/speed/size menus confirmed. About estimated 1371 ms on one local resume. TMDB API timed out, cached images and playback worked. Saw loading seek flash; suppress pending transport, guard unknown duration and ignore repeats on toggle keys. Next final CI, verify packages and publish.

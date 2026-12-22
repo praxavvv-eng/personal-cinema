@@ -407,7 +407,16 @@ impl ValorShellApp {
             self.release_hold(token, false);
             return;
         }
-        let key = |k| ctx.input(|i| i.key_pressed(k));
+        let key = |k| {
+            ctx.input(|i| {
+            if matches!(k, Key::ArrowUp|Key::ArrowDown|Key::ArrowLeft|Key::ArrowRight) {
+                return i.key_pressed(k);
+            }
+            // A held toggle must not bounce fullscreen, skip multiple episodes
+            // or restart temporary speed after a focus or media change.
+            i.events.iter().any(|ev|matches!(ev,egui::Event::Key { key,pressed:true,repeat:false,.. } if *key==k))
+        })
+        };
         if key(Key::Escape) {
             if self.play.full {
                 self.full(ctx)
@@ -747,6 +756,11 @@ impl ValorShellApp {
                     .truncate(),
             );
         }
+        // Resume position is known before the new file's duration and volume.
+        // Keep the back button available while opening, without a false 100% seek.
+        if matches!(s.state, State::Loading | State::Idle | State::Error) {
+            return;
+        }
         let bar = Rect::from_min_max(
             r.left_bottom() + vec2(pad, -102.),
             r.right_bottom() - vec2(pad, 14.),
@@ -779,7 +793,7 @@ impl ValorShellApp {
             }
         }
         let at = self.play.drag.unwrap_or(s.position_secs);
-        let frac = (at / s.duration_secs.max(1.)).clamp(0., 1.) as f32;
+        let frac = timeline_fraction(at, s.duration_secs);
         let line = Rect::from_center_size(seek.center(), vec2(seek.width(), 4.));
         row.painter()
             .rect_filled(line, 2, Color32::from_white_alpha(90));
@@ -920,7 +934,7 @@ impl ValorShellApp {
             });
         }
         sound.spacing_mut().slider_width = if wide { 108. } else { 70. };
-        sound.spacing_mut().interact_size.y = 27.;
+        sound.spacing_mut().interact_size.y = 16.;
         sound.visuals_mut().slider_trailing_fill = true;
         sound.visuals_mut().selection.bg_fill = accent;
         sound.visuals_mut().widgets.inactive.fg_stroke.color = WHITE;
@@ -988,6 +1002,21 @@ impl ValorShellApp {
         self.track_menu(&mut side, &s, size, true);
         self.track_menu(&mut side, &s, size, false);
     }
+}
+
+fn timeline_fraction(at: f64, duration: f64) -> f32 {
+    if duration > 0. && duration.is_finite() && at.is_finite() {
+        (at / duration).clamp(0., 1.) as f32
+    } else {
+        0.
+    }
+}
+
+#[test]
+fn resume_waits_for_duration() {
+    assert_eq!(timeline_fraction(131., 0.), 0.);
+    assert_eq!(timeline_fraction(131., 262.), 0.5);
+    assert_eq!(timeline_fraction(131., 130.), 1.);
 }
 
 fn visible(state: State, age: f64, delay: f64, hover: bool, menu: bool, drag: bool) -> bool {
