@@ -12,6 +12,10 @@
 - a2c36de separated the local playback, scanner and GL shell from streaming, servers, music, sharing, casting and alternate skins. 7a99b52 added folder grouping, incremental synchronization, persistent TMDB choices, episode mapping, artwork and Windows Credential Manager. fffa497 connected the unified egui library, player and per-user package.
 - The interrupted build at 44f0810 passed 31 tests, then failed on NSIS paths. 5a9c394 fixed absolute payload paths and added installer lifecycle checks. 5ac9285 statically linked the Microsoft runtime, verified imports and added restart and database coverage. bc7209d fixed fullscreen double-click and local playback defaults. 1c9b3c8 added the pinned Vulkan loader and its license.
 
+## Windows desktop check
+
+The extracted release opened on the laptop after publication. Home, Settings, category selectors, TMDB field, Search, maximization and restore were verified. No media folders or credentials were entered by the tester. The application was left running for the user.
+
 ## Future verification
 
 No source or packaging task is pending for this release. A live TMDB key is still needed to check online results. See the test report for display, audio and physical drive checks. Keep credentials in the app's Settings. Never include local media, credentials, caches or binaries in Git.
