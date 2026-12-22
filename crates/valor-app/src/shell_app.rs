@@ -34,10 +34,65 @@ fn fullscreen_padding_requires_matching_black_edges() {
     assert_eq!(vertical_padding(&pixels, 1440), None);
 }
 
+#[derive(Default)]
+struct FirstFrame {
+    start: Option<Instant>,
+    last_probe: Option<Instant>,
+    submitted: bool,
+    elapsed_ms: Option<u128>,
+}
+
+impl FirstFrame {
+    fn presented(&mut self) {
+        if self.submitted {
+            self.elapsed_ms = self.start.take().map(|start| start.elapsed().as_millis());
+            self.submitted = false;
+        }
+    }
+
+    fn probe(&mut self, sample: impl FnOnce(&mut [u8])) {
+        let Some(start) = self.start else { return };
+        if start.elapsed() > Duration::from_secs(6) {
+            self.start = None;
+            return;
+        }
+        if self.submitted
+            || self
+                .last_probe
+                .is_some_and(|t| t.elapsed() < Duration::from_millis(100))
+        {
+            return;
+        }
+        self.last_probe = Some(Instant::now());
+        let mut strip = [0; 64 * 4];
+        sample(&mut strip);
+        self.submitted = strip
+            .chunks_exact(4)
+            .any(|px| px[..3].iter().any(|v| *v > 12));
+    }
+}
+
+#[test]
+fn startup_needs_picture_then_presentation() {
+    let mut timer = FirstFrame {
+        start: Some(Instant::now()),
+        ..Default::default()
+    };
+    timer.probe(|s| s[3] = 255);
+    timer.presented();
+    assert!(timer.elapsed_ms.is_none());
+    timer.last_probe = None;
+    timer.probe(|s| s[4] = 32);
+    assert!(timer.elapsed_ms.is_none());
+    timer.presented();
+    assert!(timer.elapsed_ms.is_some());
+}
+
 /// Render into a persistent GPU surface. If the video thread is busy seeking,
 /// blit the last frame of this item instead of the freshly cleared window.
 fn video_surface(
     rect: egui::Rect,
+    startup: Arc<parking_lot::Mutex<FirstFrame>>,
     callback_error: std::sync::Arc<parking_lot::Mutex<Option<String>>>,
     token: Option<u64>,
     radius: f32,
@@ -315,6 +370,20 @@ fn video_surface(
                 } else {
                     copy(0, radius, h - radius);
                 }
+                // Only sample a freshly blitted picture, ignoring alpha and black preroll.
+                if fresh && w >= 64 && h > 0 && right > left && top > bottom {
+                    startup.lock().probe(|strip| {
+                        gl.read_pixels(
+                            w / 2 - 32,
+                            h / 2,
+                            64,
+                            1,
+                            glow::RGBA,
+                            glow::UNSIGNED_BYTE,
+                            glow::PixelPackData::Slice(Some(strip)),
+                        )
+                    });
+                }
                 // Adjacent scanlines with the same inset share a single blit.
                 let mut start = 0;
                 let mut inset = radius;
@@ -480,6 +549,7 @@ pub struct ValorShellApp {
     positions: HashMap<String, PlaybackPosition>,
     player: PlayerService,
     playing: Option<Arc<Group>>,
+    startup: Arc<parking_lot::Mutex<FirstFrame>>,
     play: playback::Controls,
     render_error: Arc<parking_lot::Mutex<Option<String>>>,
 }
@@ -537,7 +607,7 @@ impl ValorShellApp {
         };
         Ok(Self {
             prefs,
-            settings_tab: 0,
+            settings_tab: 1,
             has_key: !saved.is_empty(),
             shelves: home::Shelves {
                 dirty: true,
@@ -567,6 +637,7 @@ impl ValorShellApp {
             positions,
             player,
             playing: None,
+            startup: Default::default(),
             play: Default::default(),
             render_error,
         })

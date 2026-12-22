@@ -276,6 +276,14 @@ impl ValorShellApp {
             }
             _ => {
                 section(ui, "Lunar");
+                if let Some(ms) = self.startup.lock().elapsed_ms {
+                    small(
+                        ui,
+                        format!(
+                            "Last playback start   {ms} ms to first nonblack frame (estimated)"
+                        ),
+                    );
+                }
                 small(
                     ui,
                     concat!("Windows x64   ·   Version ", env!("CARGO_PKG_VERSION")),

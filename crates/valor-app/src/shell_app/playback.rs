@@ -5,6 +5,7 @@ pub(super) struct Controls {
     feedback: Option<(Instant, String)>,
     burst: Option<(Instant, f64, i32)>,
     speed: f64,
+    previous_token: Option<u64>,
     initialized: Option<u64>,
     last_motion: Option<Instant>,
     click_due: Option<f64>,
@@ -29,6 +30,7 @@ impl ValorShellApp {
         }
     }
     pub(super) fn start(&mut self, g: &Arc<Group>, fp: &str, at: f64) {
+        let start = Instant::now();
         let list: Vec<_> = g.files.iter().filter(|v| v.available).collect();
         let Some(index) = list.iter().position(|v| v.item.fingerprint == fp) else {
             self.issues
@@ -42,6 +44,11 @@ impl ValorShellApp {
             .collect();
         self.playing = Some(g.clone());
         self.play = Controls::default();
+        self.play.previous_token = Some(self.player.snapshot().read().token);
+        *self.startup.lock() = FirstFrame {
+            start: Some(start),
+            ..Default::default()
+        };
         self.play.speed = self.prefs.speed;
         self.play.last_motion = Some(Instant::now());
         self.play.last_saved = Some(Instant::now());
@@ -362,9 +369,25 @@ impl ValorShellApp {
     }
     pub(super) fn player_page(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
+        // eframe has swapped the buffer submitted by the previous paint callback.
+        self.startup.lock().presented();
         self.player.pump();
         let s = self.player.snapshot().read().clone();
         let token = s.token;
+        if self.play.previous_token == Some(token)
+            && self.play.error.is_none()
+            && s.state != State::Error
+            && self
+                .startup
+                .lock()
+                .start
+                .is_some_and(|start| start.elapsed() < Duration::from_millis(500))
+        {
+            ui.painter().rect_filled(ui.max_rect(), 0, Color32::BLACK);
+            ctx.request_repaint_after(Duration::from_millis(8));
+            return;
+        }
+        self.play.previous_token = None;
         let events: Vec<_> = self.player.events().try_iter().collect();
         for e in events {
             match e {
@@ -424,6 +447,7 @@ impl ValorShellApp {
         if !matches!(s.state, State::Loading | State::Idle | State::Error) {
             p.add(video_surface(
                 r,
+                self.startup.clone(),
                 self.render_error.clone(),
                 Some(token),
                 0.,

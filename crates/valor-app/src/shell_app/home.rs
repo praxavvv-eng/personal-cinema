@@ -7,6 +7,7 @@ pub(super) struct Shelves {
     pub featured: Vec<Arc<Group>>,
     pub slide: usize,
     pub since: f64,
+    pub changed_at: f64,
     pub results: Vec<Arc<Group>>,
     pub filter: Option<(usize, String)>,
 }
@@ -227,6 +228,7 @@ impl ValorShellApp {
         }
         if let Some(next) = target {
             self.shelves.slide = next;
+            self.shelves.changed_at = now;
             self.shelves.since = now;
             ui.ctx().request_repaint();
         } else {
@@ -279,7 +281,7 @@ impl ValorShellApp {
             INK,
             true,
         );
-        let elapsed = ui.input(|i| i.time) - self.shelves.since;
+        let elapsed = ui.input(|i| i.time) - self.shelves.changed_at;
         if home && (0.0..0.38).contains(&elapsed) {
             p.rect_filled(
                 r,
