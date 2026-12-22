@@ -281,7 +281,12 @@ mod tests {
         db.set_kv(&format!("episode/{fp}"), "[3,7]").unwrap();
         let renamed = folder.join("Episode 1.mkv");
         fs::rename(&one, &renamed).unwrap();
+        // Download clients rename their .part file when writing is complete.
+        // A companion marker must also hold back a pre-allocated target.
         write_file(&folder.join("EP2.mkv"), 2);
+        assert_eq!(scan().unwrap().pending, 1);
+        assert_eq!(groups(&db, &r).unwrap()[0].files.len(), 1);
+        fs::remove_file(folder.join("EP2.mkv.part")).unwrap();
         write_file(&folder.join("copy.mkv"), 1);
         scan().unwrap();
         let list = groups(&db, &r).unwrap();

@@ -199,7 +199,8 @@ pub enum Update {
 }
 pub type ResultT<T> = Result<T, &'static str>;
 fn http() -> ureq::Agent {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    // Rustls registers the sole compiled provider for ureq before the first request.
+    let _ = rustls::ClientConfig::builder();
     ureq::Agent::config_builder()
         .http_status_as_error(false)
         .max_redirects(0)

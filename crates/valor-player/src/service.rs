@@ -1148,7 +1148,7 @@ impl PlayerCore {
                     return Ok(());
                 }
                 let mpv = self.mpv()?;
-                mpv.set_property(property, id as i64)
+                mpv.set_property(property, id)
                     .or_else(|_| mpv.set_property(property, id.to_string()))
                     .map_err(|e| e.to_string())?;
                 if property == "sid" {
@@ -2343,11 +2343,9 @@ impl PlayerCore {
                         } else {
                             PlaybackState::Paused
                         };
-                    } else if snap.state == PlaybackState::Paused && !paused && !cache_paused {
-                        snap.state = PlaybackState::Playing;
                     } else if matches!(
                         snap.state,
-                        PlaybackState::Buffering | PlaybackState::Loading
+                        PlaybackState::Paused | PlaybackState::Buffering | PlaybackState::Loading
                     ) && self.ever_loaded
                         && !paused
                         && !cache_paused
@@ -2832,7 +2830,7 @@ pub(crate) unsafe extern "C" fn mpv_get_gl_proc(
                 return address;
             }
         }
-        return std::ptr::null_mut();
+        std::ptr::null_mut()
     }
     #[cfg(unix)]
     {

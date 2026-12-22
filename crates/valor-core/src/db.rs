@@ -32,6 +32,7 @@ pub struct Database {
     path: Option<std::path::PathBuf>,
 }
 
+type TrackPreferences = (Option<i64>, Option<i64>);
 impl Database {
     pub fn preview_demo_data(&self) -> Result<Vec<DemoDataRow>, DbError> {
         let conn = self.conn.lock();
@@ -1705,10 +1706,7 @@ impl Database {
         Ok(())
     }
 
-    pub fn get_track_prefs(
-        &self,
-        fingerprint: &str,
-    ) -> Result<Option<(Option<i64>, Option<i64>)>, DbError> {
+    pub fn get_track_prefs(&self, fingerprint: &str) -> Result<Option<TrackPreferences>, DbError> {
         let conn = self.conn.lock();
         let mut stmt = conn.prepare(
             "SELECT audio_track_id, sub_track_id FROM media_track_prefs WHERE fingerprint = ?1;",

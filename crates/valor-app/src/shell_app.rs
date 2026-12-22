@@ -3,7 +3,13 @@ fn vertical_padding(strip: &[u8], height: usize) -> Option<usize> {
     let stride = strip.len() / height;
     let edge = |rows: &mut dyn Iterator<Item = &[u8]>| {
         for (y, row) in rows.take(height / 25 + 1).enumerate() {
-            let peak = row.chunks_exact(4).flat_map(|px| &px[..3]).copied().max()?;
+            let peak = row
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .flat_map(|px| &px[..3])
+                .copied()
+                .max()?;
             if peak > 12 {
                 return (peak >= 20).then_some(y);
             }
@@ -1082,10 +1088,11 @@ impl ValorShellApp {
         if let Some(e) = self.issues.get(&g.key) {
             small(ui, e);
         }
-        if self.hits.contains_key(&g.key) && !self.match_open {
-            if ui.button("Choose a TMDB match").clicked() {
-                self.match_open = true;
-            }
+        if self.hits.contains_key(&g.key)
+            && !self.match_open
+            && ui.button("Choose a TMDB match").clicked()
+        {
+            self.match_open = true;
         }
         if self.match_open {
             Frame::new()
