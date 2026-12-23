@@ -1,12 +1,12 @@
 # Lunar for Windows
 
-Lunar 2.0 is a local movie and series player for Windows x64, based on [Valor v1.1.0](https://github.com/harsheye/valor/tree/b74fb58be82c15fbc25127cddcc927be4bc51acf). Lunar bundles Inter and Lucide. The original MIT license and copyright are in LICENSE. Component licenses accompany the executable.
+Lunar 2.1 is a local movie and series player for Windows x64, based on [Valor v1.1.0](https://github.com/harsheye/valor/tree/b74fb58be82c15fbc25127cddcc927be4bc51acf). Lunar bundles Inter and Lucide. The original MIT license and copyright are in LICENSE. Component licenses accompany the executable.
 
 ## Start watching
 
 Run Lunar-Setup.exe to install for your Windows account, or extract the entire portable ZIP into a folder and run Lunar.exe. Keep libmpv-2.dll and vulkan-1.dll beside it. The Windows x64 build links the Microsoft C runtime statically. Both packages use the same per-user library. These builds are unsigned. Windows may show an unfamiliar publisher warning.
 
-Upgrading from Personal Cinema 1.0? Close the old app and run Lunar Setup. The library, history, matches and saved credential stay in place.
+Close Lunar before upgrading. Lunar-Setup.exe updates a standard Personal Cinema or Lunar installation. Lunar-Redesign-Setup.exe installs or updates a separate shortcut under %LOCALAPPDATA%\Programs\Lunar Redesign. Choose this if you already use the Redesign installer. All editions share the library, history, matches, settings and saved credential. Run one at a time.
 
 Open Settings > Library and choose a separate local root for each category you use. Keep one series per folder. Either of these layouts works.
 

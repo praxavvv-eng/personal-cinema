@@ -95,7 +95,7 @@ Section "Lunar"
   CreateShortcut "$DESKTOP\Lunar.lnk" "$INSTDIR\Lunar.exe"
   CreateShortcut "$SMPROGRAMS\Lunar.lnk" "$INSTDIR\Lunar.exe"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\PersonalCinema" "DisplayName" "Lunar"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\PersonalCinema" "DisplayVersion" "2.0.0"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\PersonalCinema" "DisplayVersion" "2.1.0"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\PersonalCinema" "DisplayIcon" "$INSTDIR\Lunar.exe"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\PersonalCinema" "UninstallString" '"$INSTDIR\Uninstall.exe"'
 SectionEnd

@@ -54,12 +54,21 @@ foreach ($file in $files) {
     if (!$payload.Length) {throw "Empty payload $file"}
     Write-Output "Staged $file ($($payload.Length) bytes)"
 }
-& $compiler /V3 "/DROOT=$root" (Join-Path $root 'packaging\PersonalCinema.nsi')
-if ($LASTEXITCODE -ne 0) {throw 'NSIS failed'}
-& 7z x -y -otarget/installer-check dist/Lunar-Setup.exe | Out-Null
-if ($LASTEXITCODE -ne 0) {throw 'Installer extraction failed'}
-foreach ($file in Get-ChildItem -LiteralPath $stage -File) {
-    if ((Get-FileHash $file.FullName).Hash -ne (Get-FileHash "target/installer-check/$($file.Name)").Hash) {throw "Payload mismatch for $($file.Name)"}
+$setups = @{
+    'PersonalCinema' = 'Lunar-Setup.exe'
+    'LunarRedesign' = 'Lunar-Redesign-Setup.exe'
+}
+foreach ($script in $setups.Keys) {
+    $name = $setups[$script]
+    & $compiler /V3 "/DROOT=$root" (Join-Path $root "packaging\$script.nsi")
+    if ($LASTEXITCODE -ne 0) {throw "NSIS failed for $script"}
+    $check = "target/installer-check-$script"
+    & 7z x -y "-o$check" "dist/$name" | Out-Null
+    if ($LASTEXITCODE -ne 0) {throw "Installer extraction failed for $name"}
+    foreach ($file in $files) {
+        if ((Get-FileHash "$stage/$file").Hash -ne (Get-FileHash "$check/$file").Hash) {throw "$name payload mismatch for $file"}
+    }
+    Write-Output "Verified $name payload."
 }
 Get-ChildItem dist/*.exe,dist/*.zip | ForEach-Object { "$((Get-FileHash $_.FullName).Hash)  $($_.Name)" } | Set-Content dist/SHA256SUMS.txt
 
@@ -85,6 +94,16 @@ if ($env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_ENVIRONMENT -eq 'github-host
     }
     if((Test-Path "$installed\PersonalCinema.exe") -or (Get-Content $sentinel) -ne "Keep my history"){throw 'Migration failed'}
     Write-Output 'Verified v1 to Lunar migration and preserved data marker.'
+    $side = Join-Path $env:LOCALAPPDATA 'Programs\Lunar Redesign'
+    if (Test-Path $side) {throw 'Unexpected side-by-side install'}
+    $proc=Start-Process -FilePath "$root\dist\Lunar-Redesign-Setup.exe" -ArgumentList '/S' -Wait -PassThru -WindowStyle Hidden
+    if ($proc.ExitCode) {throw 'Side-by-side install failed'}
+    foreach ($file in $files) {
+        if ((Get-FileHash "$stage/$file").Hash -ne (Get-FileHash "$side/$file").Hash) {throw "Side-by-side mismatch for $file"}
+    }
+    $proc=Start-Process -FilePath "$side\Uninstall.exe" -ArgumentList '/S' -Wait -PassThru -WindowStyle Hidden
+    if ($proc.ExitCode -or (Test-Path "$side\Lunar.exe") -or !(Test-Path "$installed\Lunar.exe")) {throw 'Side-by-side removal failed'}
+    Write-Output 'Verified independent Lunar Redesign install and removal.'
     $uninstall=Join-Path $installed 'Uninstall.exe'
     $proc=Start-Process -FilePath $uninstall -ArgumentList '/S' -WindowStyle Hidden -Wait -PassThru
     if ($proc.ExitCode -or (Test-Path (Join-Path $installed 'Lunar.exe'))) {throw 'NSIS uninstall failed'}
