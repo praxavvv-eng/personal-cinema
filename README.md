@@ -2,6 +2,8 @@
 
 Lunar 2.1 is a local movie and series player for Windows x64, based on [Valor v1.1.0](https://github.com/harsheye/valor/tree/b74fb58be82c15fbc25127cddcc927be4bc51acf). Lunar bundles Inter and Lucide. The original MIT license and copyright are in LICENSE. Component licenses accompany the executable.
 
+[Download Lunar Redesign 2.1.0](https://github.com/praxavvv-eng/Lunar/releases/download/v2.1.0/Lunar-Redesign-Setup.exe) · [Standard installer](https://github.com/praxavvv-eng/Lunar/releases/download/v2.1.0/Lunar-Setup.exe) · [Portable ZIP](https://github.com/praxavvv-eng/Lunar/releases/download/v2.1.0/Lunar-Portable-x64.zip) · [Release notes and checksums](https://github.com/praxavvv-eng/Lunar/releases/tag/v2.1.0)
+
 ## Start watching
 
 Run Lunar-Setup.exe to install for your Windows account, or extract the entire portable ZIP into a folder and run Lunar.exe. Keep libmpv-2.dll and vulkan-1.dll beside it. The Windows x64 build links the Microsoft C runtime statically. Both packages use the same per-user library. These builds are unsigned. Windows may show an unfamiliar publisher warning.
