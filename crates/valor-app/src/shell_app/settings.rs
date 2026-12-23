@@ -36,20 +36,19 @@ impl Preferences {
     }
 }
 fn options<T: PartialEq + Copy>(ui: &mut Ui, key: &str, value: &mut T, choices: &[(T, &str)]) {
+    ui.add_space(8.);
     ui.horizontal_wrapped(|ui| {
         ui.add_sized(
-            vec2(168., 34.),
+            vec2(168., 32.),
             egui::Label::new(RichText::new(key).font(medium(14.))),
         );
-        for &(v, name) in choices {
-            ui.selectable_value(value, v, name);
-        }
+        segmented(ui, value, choices);
     });
 }
 fn section(ui: &mut Ui, label: &str) {
-    ui.add_space(20.);
-    ui.label(RichText::new(label).font(bold(19.)));
-    ui.add_space(3.);
+    ui.add_space(8.);
+    ui.label(RichText::new(label).font(semi(19.)));
+    ui.add_space(4.);
 }
 impl ValorShellApp {
     pub(super) fn save_prefs(&mut self, ctx: &egui::Context) {
@@ -66,7 +65,17 @@ impl ValorShellApp {
         }
     }
     pub(super) fn settings(&mut self, ui: &mut Ui) {
-        ui.set_max_width(980.);
+        let full = ui.available_width();
+        let column = full.min(800.);
+        let mut area = ui.available_rect_before_wrap();
+        area.min.x += ((full - column) * 0.5).floor();
+        area.max.x = area.min.x + column;
+        ui.scope_builder(UiBuilder::new().max_rect(area), |ui| {
+            ui.set_width(column);
+            self.settings_body(ui);
+        });
+    }
+    fn settings_body(&mut self, ui: &mut Ui) {
         title(ui, "Settings");
         let old = self.prefs.clone();
         let tabs = [
@@ -77,14 +86,22 @@ impl ValorShellApp {
             "TMDB",
             "About",
         ];
-        ui.add_space(10.);
-        ui.horizontal_wrapped(|ui| {
-            for (i, name) in tabs.into_iter().enumerate() {
-                ui.selectable_value(&mut self.settings_tab, i, name);
-            }
+        ui.add_space(14.);
+        let choices: Vec<_> = tabs.into_iter().enumerate().collect();
+        ui.horizontal(|ui| {
+            ui.add_space(3.);
+            segmented(ui, &mut self.settings_tab, &choices);
         });
-        ui.separator();
-        let pref = &mut self.prefs;
+        ui.add_space(20.);
+        let mut edited = self.prefs.clone();
+        let pref = &mut edited;
+        let card = Frame::new()
+            .fill(PANEL)
+            .corner_radius(20)
+            .stroke(Stroke::new(1., Color32::from_white_alpha(14)))
+            .inner_margin(22);
+        card.show(ui, |ui| {
+        ui.set_width(ui.available_width());
         match self.settings_tab {
             0 => {
                 section(ui, "Library folders");
@@ -122,6 +139,7 @@ impl ValorShellApp {
                     });
                     ui.separator();
                 }
+                ui.add_space(6.);
                 if ui.button("Check folders now").clicked() {
                     self.refresh();
                 }
@@ -208,26 +226,44 @@ impl ValorShellApp {
                         (1.5, "Extra large"),
                     ],
                 );
-                ui.checkbox(&mut pref.outline, "Outline text subtitles");
+                ui.add_space(8.);
+                ui.horizontal(|ui| {
+                    ui.add_sized(
+                        vec2(168., 28.),
+                        egui::Label::new(RichText::new("Outline text").font(medium(14.))),
+                    );
+                    switch(ui, &mut pref.outline, "Outline text subtitles");
+                });
                 small(
                     ui,
                     "Embedded styling and image-based subtitles may override these settings.",
                 );
                 section(ui, "Preferred languages");
                 for (kind, lang) in [("Audio", &mut pref.audio), ("Subtitles", &mut pref.subs)] {
+                    let mut all = vec![
+                        ("eng", "English"),
+                        ("hin", "Hindi"),
+                        ("kor", "Korean"),
+                        ("jpn", "Japanese"),
+                        ("", "Auto"),
+                    ];
+                    if kind == "Subtitles" {
+                        all.push(("off", "Off"));
+                    }
+                    let mut picked = all
+                        .iter()
+                        .position(|(id, _)| *id == lang.as_str())
+                        .unwrap_or(usize::MAX);
+                    let choices: Vec<_> = all
+                        .iter()
+                        .enumerate()
+                        .map(|(i, (_, label))| (i, *label))
+                        .collect();
+                    ui.add_space(8.);
                     ui.horizontal_wrapped(|ui| {
-                        ui.add_sized(vec2(120., 32.), egui::Label::new(kind));
-                        for (id, label) in [
-                            ("eng", "English"),
-                            ("hin", "Hindi"),
-                            ("kor", "Korean"),
-                            ("jpn", "Japanese"),
-                            ("", "Auto"),
-                            ("off", "Off"),
-                        ] {
-                            if id != "off" || kind == "Subtitles" {
-                                ui.selectable_value(lang, id.to_owned(), label);
-                            }
+                        ui.add_sized(vec2(96., 32.), egui::Label::new(kind));
+                        if segmented(ui, &mut picked, &choices) {
+                            *lang = all[picked].0.to_owned();
                         }
                     });
                 }
@@ -296,7 +332,7 @@ impl ValorShellApp {
                     ui,
                     "Built on Valor by harsheye under the MIT license. Playback powered by libmpv.",
                 );
-                small(ui,"Be Vietnam Pro and Lucide. See LICENSE and ThirdParty.txt in the application folder.");
+                small(ui,"Inter and Lucide. See LICENSE and ThirdParty.txt in the application folder.");
                 ui.add_space(16.);
                 ui.image((self.logo.id(), vec2(64., 46.)));
                 small(
@@ -305,6 +341,8 @@ impl ValorShellApp {
                 );
             }
         }
+        });
+        self.prefs = edited;
         if old != self.prefs {
             self.save_prefs(ui.ctx())
         }

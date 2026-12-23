@@ -18,3 +18,8 @@ Published v2.0.0 at a30602f with installer, portable ZIP, SHA256SUMS.txt and Tes
 Live checks on 3bb38d3 covered Home, category, series, Settings, playback, fullscreen twice, auto-hide, menus and isolated seek feedback. One local resume estimated 1,371 ms. The last asset, scrollbar and input changes were checked through CI and package inspection. TMDB refresh timed out during the live test. Cached metadata and local playback worked. See TEST_RESULTS.md for limitations.
 
 If resuming, check git status -sb and git log -3. The next optional hardware check is live TMDB artwork and cast refresh on a working connection. Keep user media, screenshots and credentials out of the repository.
+
+## Lunar redesign import
+
+- Baseline 97b7d7e matches the attached patch and origin/main. Patch check passed. Next inspect the UI, installer, version and license changes, rebuild in Windows CI and publish as a separate v2 release while preserving v2.0.0.
+- 2.1.0 · Applied supplied 16-file redesign to the original base. Reverse patch check and formatting passed. Supplied setup SHA256 97031eea87605a115d4b0ee2b6d22e903b3338a5a7616652ac84edecdf141300. Static extraction confirmed x64 Lunar 2.1.0, four matching Inter fonts and matching v2 runtime DLLs. Next connect both installer targets to CI. No installer executed locally.

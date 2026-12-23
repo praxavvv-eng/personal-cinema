@@ -1,12 +1,16 @@
 use egui::*;
-pub const INK: Color32 = Color32::from_rgb(2, 2, 2);
-pub const PANEL: Color32 = Color32::from_rgb(19, 19, 23);
-pub const TILE: Color32 = Color32::from_rgb(32, 32, 38);
+pub const INK: Color32 = Color32::from_rgb(0, 0, 0);
+pub const PANEL: Color32 = Color32::from_rgb(24, 24, 26);
+pub const TILE: Color32 = Color32::from_rgb(36, 36, 39);
 pub const LIT: Color32 = Color32::from_rgb(148, 102, 214);
-pub const SOFT: Color32 = Color32::from_rgb(177, 177, 188);
-pub const WHITE: Color32 = Color32::WHITE;
+pub const SOFT: Color32 = Color32::from_rgb(161, 161, 168);
+pub const WHITE: Color32 = Color32::from_rgb(245, 245, 247);
+pub const HAIR: Color32 = Color32::from_rgba_premultiplied(30, 30, 30, 30);
 pub fn medium(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("Medium".into()))
+}
+pub fn semi(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name("Semi".into()))
 }
 pub fn bold(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("Bold".into()))
@@ -16,6 +20,8 @@ pub fn icons(size: f32) -> FontId {
 }
 pub mod icon {
     pub const HOUSE: &str = "";
+    pub const ROTATE_CCW: &str = "\u{e14b}";
+    pub const ROTATE_CW: &str = "\u{e14c}";
     pub const SEARCH: &str = "";
     pub const CLAPPERBOARD: &str = "";
     pub const TV: &str = "";

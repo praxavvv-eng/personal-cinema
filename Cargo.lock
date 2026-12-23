@@ -3583,7 +3583,7 @@ dependencies = [
 
 [[package]]
 name = "valor-app"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "cc",
  "chrono",
@@ -3610,7 +3610,7 @@ dependencies = [
 
 [[package]]
 name = "valor-core"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "blake3",
  "chrono",
@@ -3625,7 +3625,7 @@ dependencies = [
 
 [[package]]
 name = "valor-library"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "blake3",
  "chrono",
@@ -3641,7 +3641,7 @@ dependencies = [
 
 [[package]]
 name = "valor-player"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "crossbeam-channel",
  "libc",
@@ -3653,7 +3653,7 @@ dependencies = [
 
 [[package]]
 name = "valor-ui"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "egui",
  "image",

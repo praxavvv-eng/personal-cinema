@@ -1,6 +1,6 @@
 # Lunar for Windows
 
-Lunar 2.0 is a local movie and series player for Windows x64, based on [Valor v1.1.0](https://github.com/harsheye/valor/tree/b74fb58be82c15fbc25127cddcc927be4bc51acf). Lunar bundles Be Vietnam Pro and Lucide. The original MIT license and copyright are in LICENSE. Component licenses accompany the executable.
+Lunar 2.0 is a local movie and series player for Windows x64, based on [Valor v1.1.0](https://github.com/harsheye/valor/tree/b74fb58be82c15fbc25127cddcc927be4bc51acf). Lunar bundles Inter and Lucide. The original MIT license and copyright are in LICENSE. Component licenses accompany the executable.
 
 ## Start watching
 

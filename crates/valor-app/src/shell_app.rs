@@ -533,6 +533,8 @@ pub struct ValorShellApp {
     status: [String; 4],
     groups: Vec<Arc<Group>>,
     page: usize,
+    view: (usize, Option<String>),
+    view_since: f64,
     detail: Option<String>,
     season: Option<u32>,
     query: String,
@@ -622,6 +624,8 @@ impl ValorShellApp {
             status: Default::default(),
             groups: vec![],
             page: 0,
+            view: (0, None),
+            view_since: -1.,
             detail: None,
             season: None,
             query: String::new(),
@@ -738,16 +742,34 @@ impl ValorShellApp {
     fn catalogue(&mut self, ui: &mut Ui) {
         self.rebuild();
         title(ui, PAGES[self.page]);
-        ui.add_space(8.);
+        ui.add_space(14.);
         let list = if self.page == 1 {
-            ui.add(
+            let (field, _) =
+                ui.allocate_exact_size(vec2(ui.available_width(), 50.), Sense::hover());
+            ui.painter().rect_filled(field, 25, PANEL);
+            glyph(
+                ui.painter(),
+                field.left_center() + vec2(26., 0.),
+                icon::SEARCH,
+                18.,
+                SOFT,
+            );
+            let mut input = ui.new_child(
+                UiBuilder::new()
+                    .max_rect(Rect::from_min_max(
+                        field.min + vec2(48., 13.),
+                        field.max - vec2(20., 12.),
+                    ))
+                    .layout(Layout::left_to_right(Align::Center)),
+            );
+            input.add(
                 egui::TextEdit::singleline(&mut self.query)
-                    .font(medium(16.))
-                    .margin(14.)
+                    .font(FontId::proportional(16.))
+                    .frame(Frame::NONE)
                     .desired_width(f32::INFINITY)
                     .hint_text("Search titles and local files"),
             );
-            ui.add_space(16.);
+            ui.add_space(24.);
             if self
                 .shelves
                 .filter
@@ -791,9 +813,9 @@ impl ValorShellApp {
         }
         let n = list.len();
         let w = ui.available_width();
-        let cols = ((w + 18.) / 208.).floor().max(2.) as usize;
-        let cw = ((w + 18.) / cols as f32 - 18.).floor();
-        let rh = cw * 1.48 + 71.;
+        let cols = ((w + 22.) / 214.).floor().max(2.) as usize;
+        let cw = ((w + 22.) / cols as f32 - 22.).floor();
+        let rh = (cw * 1.5).round() + 86.;
         let (all, _) =
             ui.allocate_exact_size(vec2(w, n.div_ceil(cols) as f32 * rh), Sense::hover());
         let start = ((ui.clip_rect().top() - all.top()) / rh).floor().max(0.) as usize * cols;
@@ -805,7 +827,7 @@ impl ValorShellApp {
                 self.shelves.rows[self.page][j].clone()
             };
             let rect = Rect::from_min_size(
-                all.min + vec2((j % cols) as f32 * (cw + 18.), (j / cols) as f32 * rh),
+                all.min + vec2((j % cols) as f32 * (cw + 22.), (j / cols) as f32 * rh),
                 vec2(cw, rh),
             );
             let mut card = ui.new_child(
@@ -857,32 +879,86 @@ impl eframe::App for ValorShellApp {
         }
         let bounds = ui.max_rect();
         ui.painter().rect_filled(bounds, 0, INK);
-        let width = if bounds.width() > 900. { 88. } else { 78. };
-        let left = Rect::from_min_size(bounds.min, vec2(width, bounds.height()));
-        ui.painter().rect_filled(left, 0, INK);
-        let mut nav = ui.new_child(UiBuilder::new().max_rect(left));
-        self.nav(&mut nav);
-        let mut body = bounds;
-        body.min.x += width;
-        let pad = if self.detail.is_some() || self.page == 0 {
+        let now = ui.input(|i| i.time);
+        if self.view.0 != self.page || self.view.1 != self.detail {
+            self.view = (self.page, self.detail.clone());
+            self.view_since = now;
+        }
+        let hero =
+            self.detail.is_some() && self.page != 6 || self.page == 0 && !self.groups.is_empty();
+        let pad = if hero || self.page == 0 {
             0.
         } else {
-            (body.width() * 0.04).clamp(20., 64.)
+            home::inset_of(bounds.width())
         };
         let mut content = ui.new_child(
             UiBuilder::new()
-                .max_rect(body.shrink2(vec2(pad, 0.)))
+                .max_rect(bounds.shrink2(vec2(pad, 0.)))
                 .layout(Layout::top_down(Align::Min)),
         );
-        content.set_clip_rect(body);
-        ScrollArea::vertical()
+        content.set_clip_rect(bounds);
+        // New pages ease in instead of snapping.
+        let arrive = ((now - self.view_since) / 0.24).clamp(0., 1.) as f32;
+        if arrive < 1. {
+            content.multiply_opacity(0.15 + 0.85 * arrive);
+            ui.ctx().request_repaint();
+        }
+        let scrolled = ScrollArea::vertical()
             .id_salt((self.page, &self.detail))
             .auto_shrink([false, false])
             .show(&mut content, |ui| {
-                ui.add_space(pad);
+                ui.spacing_mut().item_spacing.y = 8.;
+                if !hero && self.page != 0 {
+                    ui.add_space(home::NAV_HEIGHT + 10.);
+                }
                 self.browse(ui);
-                ui.add_space(36.);
-            });
+                ui.add_space(48.);
+            })
+            .state
+            .offset()
+            .y;
+        // Details swap the tab bar for a back button that stays put while scrolling.
+        if self.detail.is_some() && self.page != 6 {
+            let strength = (scrolled / 140.).clamp(0., 1.);
+            scrim(
+                ui.painter(),
+                Rect::from_min_size(bounds.min, vec2(bounds.width(), 100.)),
+                true,
+                &[
+                    (0., (250. * strength) as u8),
+                    (0.66, (225. * strength) as u8),
+                    (1., 0),
+                ],
+            );
+            let at = bounds.min + vec2(home::inset_of(bounds.width()), 22.);
+            let mut back = ui.new_child(
+                UiBuilder::new()
+                    .id_salt("detail-back")
+                    .max_rect(Rect::from_min_size(at, vec2(42., 42.))),
+            );
+            let escape = ui.input(|i| i.key_pressed(Key::Escape))
+                && !egui::Popup::is_any_open(ui.ctx())
+                && !ui.ctx().egui_wants_keyboard_input();
+            if orb(&mut back, icon::ARROW_LEFT, "Back to library  Esc", 42.).clicked() {
+                self.detail = None;
+                self.map = None;
+            } else if escape && self.map.take().is_none() {
+                self.detail = None;
+            }
+        } else {
+            let strength = (scrolled / 140.).clamp(0., 1.);
+            scrim(
+                ui.painter(),
+                Rect::from_min_size(bounds.min, vec2(bounds.width(), 108.)),
+                true,
+                &[
+                    (0., (130. + 120. * strength) as u8),
+                    (0.55, (70. + 150. * strength) as u8),
+                    (1., 0),
+                ],
+            );
+            self.nav(ui, bounds);
+        }
     }
     fn on_exit(&mut self, _: Option<&egui_glow::glow::Context>) {
         self.checkpoint();
@@ -894,7 +970,7 @@ impl ValorShellApp {
     fn details(&mut self, ui: &mut Ui, g: &Arc<Group>) {
         let info = self.meta.get(&g.key).cloned().unwrap_or_default();
         self.hero(ui, g, false);
-        let pad = (ui.available_width() * 0.038).clamp(20., 72.);
+        let pad = home::inset_of(ui.available_width());
         Frame::new()
             .inner_margin(egui::Margin::symmetric(pad as i8, 0))
             .show(ui, |ui| {
@@ -978,30 +1054,44 @@ impl ValorShellApp {
                 if g.cat != 0 {
                     self.episodes(ui, g, &info);
                 }
-                let poster = if g.cat == 0 && !info.cast.is_empty() {
-                    self.art.load(ui.ctx(), "w342", info.poster.as_deref())
-                } else {
-                    None
-                };
                 if !info.cast.is_empty() {
-                    ui.add_space(12.);
-                    ui.horizontal_top(|ui| {
-                        if let Some(t) = poster {
-                            let (rect, _) = ui.allocate_exact_size(vec2(96., 144.), Sense::hover());
-                            picture(ui.painter(), rect, &t, 10);
-                            ui.add_space(8.);
+                    ui.add_space(22.);
+                    ui.label(RichText::new("Cast").font(semi(20.)));
+                    ui.add_space(10.);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = vec2(18., 14.);
+                        for person in &info.cast {
+                            let (area, _) =
+                                ui.allocate_exact_size(vec2(108., 140.), Sense::hover());
+                            let c = area.center_top() + vec2(0., 46.);
+                            let p = ui.painter();
+                            p.circle_filled(c, 46., TILE);
+                            p.circle_stroke(
+                                c,
+                                45.5,
+                                Stroke::new(1., Color32::from_white_alpha(22)),
+                            );
+                            let initials: String = person
+                                .split_whitespace()
+                                .filter_map(|word| word.chars().next())
+                                .take(2)
+                                .collect();
+                            p.text(c, Align2::CENTER_CENTER, initials, semi(24.), SOFT);
+                            let name =
+                                wrapped(p, person, FontId::proportional(12.5), WHITE, 108., 2);
+                            p.galley(
+                                pos2(area.center().x - name.size().x * 0.5, area.top() + 102.),
+                                name,
+                                WHITE,
+                            );
                         }
-                        ui.vertical(|ui| {
-                            ui.label(RichText::new("Cast").font(bold(18.)));
-                            small(ui, info.cast.join("    ·    "));
-                        });
                     });
                 }
                 ui.add_space(24.);
             });
     }
     fn episodes(&mut self, ui: &mut Ui, g: &Arc<Group>, info: &TmdbSeriesInfo) {
-        ui.add_space(12.);
+        ui.add_space(8.);
         let mut seasons: Vec<_> = g.files.iter().map(|v| info.season(v)).collect();
         seasons.sort();
         seasons.dedup();
@@ -1018,63 +1108,13 @@ impl ValorShellApp {
             None => "Unassigned".to_owned(),
         };
         if seasons.len() == 1 {
-            let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 36.), Sense::hover());
-            ui.painter().text(
-                line.left_center(),
-                Align2::LEFT_CENTER,
-                name(self.season),
-                bold(21.),
-                WHITE,
-            );
-            let count = g.files.len();
-            let noun = if count == 1 { "episode" } else { "episodes" };
-            ui.painter().text(
-                line.right_center(),
-                Align2::RIGHT_CENTER,
-                format!("{count} {noun}"),
-                medium(13.),
-                SOFT,
-            );
+            ui.label(RichText::new(name(self.season)).font(semi(20.)));
         } else {
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = 18.;
-                for sn in seasons {
-                    let label = name(sn);
-                    let selected = self.season == sn;
-                    let font = medium(15.);
-                    let width = ui
-                        .painter()
-                        .layout_no_wrap(label.clone(), font.clone(), WHITE)
-                        .size()
-                        .x
-                        + 18.;
-                    let (tab, resp) = ui.allocate_exact_size(vec2(width, 42.), Sense::click());
-                    let hot = focus(ui, &resp, tab, 6);
-                    ui.painter().text(
-                        tab.center() - vec2(0., 3.),
-                        Align2::CENTER_CENTER,
-                        label,
-                        font,
-                        if selected {
-                            WHITE
-                        } else {
-                            SOFT.lerp_to_gamma(WHITE, hot)
-                        },
-                    );
-                    if selected {
-                        ui.painter().rect_filled(
-                            Rect::from_min_size(tab.left_bottom() - vec2(0., 3.), vec2(width, 3.)),
-                            2,
-                            ui.visuals().hyperlink_color,
-                        );
-                    }
-                    if resp
-                        .on_hover_cursor(egui::CursorIcon::PointingHand)
-                        .clicked()
-                    {
-                        self.season = sn;
-                    }
-                }
+            let names: Vec<_> = seasons.iter().map(|s| (*s, name(*s))).collect();
+            let choices: Vec<_> = names.iter().map(|(s, n)| (*s, n.as_str())).collect();
+            ui.horizontal(|ui| {
+                ui.add_space(3.);
+                segmented(ui, &mut self.season, &choices);
             });
         }
         ui.add_space(6.);
@@ -1088,22 +1128,26 @@ impl ValorShellApp {
         let active_season = self.season;
 
         let width = ui.available_width();
-        let cols = ((width + 16.) / 272.).floor().max(2.) as usize;
-        let cw = ((width + 16.) / cols as f32 - 16.).floor();
-        let ch = cw * 0.5625;
+        let cols = ((width + 20.) / 300.).floor().max(2.) as usize;
+        let cw = ((width + 20.) / cols as f32 - 20.).floor();
+        let ch = (cw * 0.5625).round();
         let files: Vec<_> = g
             .files
             .iter()
             .filter(|v| info.season(v) == active_season)
             .collect();
-        let height = ch + 82.;
+        let height = ch + 132.;
         let (all, _) = ui.allocate_exact_size(
             vec2(width, height * files.len().div_ceil(cols) as f32),
             Sense::hover(),
         );
         for (i, v) in files.iter().enumerate() {
             let cover = Rect::from_min_size(
-                all.min + vec2((i % cols) as f32 * (cw + 16.), (i / cols) as f32 * height),
+                all.min
+                    + vec2(
+                        (i % cols) as f32 * (cw + 20.),
+                        (i / cols) as f32 * height + 8.,
+                    ),
                 vec2(cw, ch),
             );
             if !ui.is_rect_visible(cover.expand(75.)) {
@@ -1127,18 +1171,20 @@ impl ValorShellApp {
                 .unwrap_or(&fname);
 
             let hit = ui.interact(cover, ui.scope_id().with(fp), Sense::click());
-            let t = focus(ui, &hit, cover, 10);
+            let t = focus(ui, &hit, cover, 12);
+            let slot = cover;
+            let cover = slot.expand2(slot.size() * 0.018 * t);
             let p = ui.painter();
-            p.rect_filled(cover, 10, TILE);
+            p.rect_filled(cover, 12, TILE);
             if let Some(tex) =
                 self.art
                     .load(ui.ctx(), "w300", ep.and_then(|e| e.still_path.as_deref()))
             {
-                picture(p, cover, &tex, 10);
+                picture(p, cover, &tex, 12);
             } else {
                 fade(
                     p,
-                    cover.shrink(2.),
+                    cover.shrink(3.),
                     ui.visuals().hyperlink_color.gamma_multiply(0.25),
                     Color32::TRANSPARENT,
                     false,
@@ -1154,8 +1200,8 @@ impl ValorShellApp {
             if t > 0. || !v.available {
                 p.rect_filled(
                     cover,
-                    10,
-                    Color32::from_black_alpha(if v.available { (t * 130.) as u8 } else { 180 }),
+                    12,
+                    Color32::from_black_alpha(if v.available { (t * 80.) as u8 } else { 180 }),
                 );
             }
             if !v.available {
@@ -1163,44 +1209,45 @@ impl ValorShellApp {
                     cover.center(),
                     Align2::CENTER_CENTER,
                     "Offline",
-                    bold(15.),
+                    semi(15.),
                     WHITE,
                 );
             } else if t > 0. {
-                glyph(
-                    p,
+                p.circle_filled(
                     cover.center(),
-                    icon::CIRCLE_PLAY,
-                    35.,
-                    WHITE.gamma_multiply(t),
+                    24.,
+                    Color32::from_white_alpha((235. * t) as u8),
+                );
+                play_shape(
+                    p,
+                    cover.center() + vec2(1.5, 0.),
+                    19.,
+                    INK.gamma_multiply(t),
                 );
             }
             if watched {
-                p.circle_filled(cover.right_top() + vec2(-21., 20.), 12., INK);
+                p.circle_filled(cover.right_top() + vec2(-20., 20.), 11., Color32::WHITE);
                 glyph(
                     p,
-                    cover.right_top() + vec2(-21., 20.),
+                    cover.right_top() + vec2(-20., 20.),
                     icon::CHECK,
-                    16.,
-                    WHITE,
+                    14.,
+                    INK,
                 );
             }
-            if let Some(pos) = pos {
-                let mut bar = cover.shrink2(vec2(8., 6.));
-                bar.min.y = bar.max.y - 4.;
-                p.rect_filled(bar, 2, Color32::from_black_alpha(185));
-                bar.max.x = bar.min.x
-                    + bar.width()
-                        * if watched {
-                            1.
-                        } else {
-                            (resume / pos.duration_secs.max(1.)).clamp(0., 1.) as f32
-                        };
-                p.rect_filled(bar, 2, ui.visuals().hyperlink_color);
+            if let Some(pos) = pos.filter(|_| !watched && resume > 0.) {
+                progress(
+                    p,
+                    cover.shrink2(vec2(10., 8.)),
+                    (resume / pos.duration_secs.max(1.)) as f32,
+                );
             }
-            let title =
-                Rect::from_min_size(cover.left_bottom() + vec2(0., 7.), vec2(cw - 38., 22.));
-            label_at(ui, title, text, 14., WHITE);
+            p.rect_stroke(
+                cover,
+                12,
+                Stroke::new(1. + t, Color32::from_white_alpha(22 + (130. * t) as u8)),
+                egui::StrokeKind::Inside,
+            );
             let duration = ep
                 .and_then(|e| e.runtime_mins)
                 .map(|n| format!("  ·  {n} min"))
@@ -1214,17 +1261,30 @@ impl ValorShellApp {
             } else {
                 String::new()
             };
+            let line = Rect::from_min_size(slot.left_bottom() + vec2(1., 12.), vec2(cw - 38., 17.));
+            label_at(ui, line, &format!("{label}{duration}{status}"), 12., SOFT);
             label_at(
                 ui,
-                title.translate(vec2(0., 22.)),
-                &format!("{label}{duration}{status}"),
-                12.,
-                SOFT,
+                Rect::from_min_size(line.min + vec2(0., 20.), vec2(cw - 38., 21.)),
+                text,
+                15.,
+                WHITE,
             );
+            if let Some(about) = ep.map(|e| e.overview.as_str()).filter(|s| !s.is_empty()) {
+                let galley = wrapped(
+                    ui.painter(),
+                    about,
+                    FontId::proportional(12.5),
+                    SOFT,
+                    cw - 6.,
+                    2,
+                );
+                ui.painter().galley(line.min + vec2(0., 45.), galley, SOFT);
+            }
             let mut menu = ui.new_child(UiBuilder::new().id_salt(("map", i)).max_rect(
-                Rect::from_min_size(cover.right_bottom() + vec2(-34., 6.), vec2(34., 40.)),
+                Rect::from_min_size(slot.right_bottom() + vec2(-32., 14.), vec2(32., 40.)),
             ));
-            if tool(&mut menu, icon::ELLIPSIS, "Map episode", 32.).clicked() {
+            if tool(&mut menu, icon::ELLIPSIS, "Map episode", 30.).clicked() {
                 self.map = Some((fp.clone(), self.season.unwrap_or(1), v.name.ep.unwrap_or(1)));
             }
             if v.available

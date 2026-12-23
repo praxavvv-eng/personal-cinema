@@ -1,18 +1,25 @@
 use super::*;
 
+/// How far the first shelf rides up over the feature artwork.
+const HERO_OVERLAP: f32 = 68.;
+
 #[derive(Default)]
 pub(super) struct Shelves {
     pub dirty: bool,
     pub rows: [Vec<Arc<Group>>; 6],
     pub featured: Vec<Arc<Group>>,
     pub slide: usize,
+    pub previous: usize,
     pub since: f64,
     pub changed_at: f64,
     pub results: Vec<Arc<Group>>,
     pub filter: Option<(usize, String)>,
 }
+pub(super) fn inset_of(width: f32) -> f32 {
+    (width * 0.042).clamp(22., 80.).round()
+}
 fn inset(ui: &Ui) -> f32 {
-    (ui.available_width() * 0.038).clamp(20., 72.)
+    inset_of(ui.available_width())
 }
 fn name<'a>(g: &'a Group, m: &'a TmdbSeriesInfo) -> &'a str {
     if m.name.is_empty() {
@@ -49,10 +56,10 @@ fn crop(s: &str, n: usize) -> String {
 fn orbit(p: &egui::Painter, r: Rect, a: Color32, lunar: &egui::TextureHandle) {
     let p = p.with_clip_rect(r.intersect(p.clip_rect()));
     let c = r.center() + vec2(r.width() * 0.24, 0.);
-    let size = r.height() * 0.31;
+    let size = r.height() * 0.22;
     for i in (0..38).rev() {
         let f = i as f32 / 38.;
-        p.circle_filled(c, size * (1. + 1.5 * f), a.gamma_multiply(0.055 * (1. - f)));
+        p.circle_filled(c, size * (1. + 2.2 * f), a.gamma_multiply(0.030 * (1. - f)));
     }
     picture(
         &p,
@@ -60,88 +67,113 @@ fn orbit(p: &egui::Painter, r: Rect, a: Color32, lunar: &egui::TextureHandle) {
         lunar,
         0,
     );
-    for i in 0..3 {
-        p.circle_stroke(
-            c,
-            size * (1.38 + 0.27 * i as f32),
-            Stroke::new(1., Color32::from_white_alpha(27)),
-        );
-    }
 }
+pub(super) const NAV_HEIGHT: f32 = 86.;
 impl ValorShellApp {
-    pub(super) fn nav(&mut self, ui: &mut Ui) {
-        let bounds = ui.max_rect();
-        let cx = bounds.center().x;
-        let a = ui.visuals().hyperlink_color;
-        picture(
-            ui.painter(),
-            Rect::from_center_size(pos2(cx, 34.), vec2(38., 38.)),
-            &self.lunar,
-            0,
+    /// Floating tab bar drawn above the page content.
+    pub(super) fn nav(&mut self, ui: &mut Ui, bounds: Rect) {
+        let roomy = bounds.width() > 1080.;
+        let logo = Rect::from_center_size(
+            pos2(
+                bounds.left() + inset_of(bounds.width()) + 16.,
+                bounds.top() + 41.,
+            ),
+            vec2(32., 32.),
         );
-        ui.painter().text(
-            pos2(cx, 65.),
-            Align2::CENTER_CENTER,
-            "L U N A R",
-            bold(10.),
-            WHITE,
-        );
-        let step = ((bounds.height() - 95.) / 7.).clamp(47., 69.);
-        let codes = [
-            icon::HOUSE,
-            icon::SEARCH,
-            icon::CLAPPERBOARD,
-            icon::TV,
-            icon::HEART,
-            icon::SPARKLES,
-            icon::SETTINGS,
-        ];
-        for (i, code) in codes.iter().enumerate() {
-            let cy = if i == 6 {
-                bounds.bottom() - 38.
-            } else {
-                90. + (i as f32 + 0.5) * step
-            };
-            let c = pos2(cx, cy);
-            let rect = Rect::from_center_size(c, vec2(bounds.width() - 10., step.min(59.)));
-            let response = ui.interact(rect, ui.scope_id().with(i), Sense::click());
-            let t = focus(ui, &response, rect, 14);
-            let selected = self.page == i;
-            if selected || t > 0. {
-                ui.painter().rect_filled(
-                    rect,
-                    14,
-                    if selected {
-                        a.gamma_multiply(0.19)
-                    } else {
-                        Color32::from_white_alpha((15. * t) as u8)
-                    },
-                );
-            }
-            let fg = if selected || t > 0. { WHITE } else { SOFT };
-            glyph(
-                ui.painter(),
-                c - vec2(0., 9.),
-                code,
-                20.,
-                if selected {
-                    a.lerp_to_gamma(WHITE, 0.32)
-                } else {
-                    fg
-                },
-            );
+        picture(ui.painter(), logo, &self.lunar, 0);
+        if roomy {
             ui.painter().text(
-                c + vec2(0., 13.),
-                Align2::CENTER_CENTER,
-                PAGES[i],
-                medium(10.5),
-                fg,
+                logo.right_center() + vec2(10., 0.),
+                Align2::LEFT_CENTER,
+                "Lunar",
+                bold(19.),
+                WHITE,
             );
-            if response
-                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .clicked()
-            {
-                self.page = i;
+        }
+        let pad = if bounds.width() > 860. { 34. } else { 24. };
+        let font = medium(14.);
+        let items: [(usize, &str); 7] = [
+            (0, ""),
+            (2, ""),
+            (3, ""),
+            (4, ""),
+            (5, ""),
+            (1, icon::SEARCH),
+            (6, icon::SETTINGS),
+        ];
+        let widths: Vec<f32> = items
+            .iter()
+            .map(|(page, code)| {
+                if code.is_empty() {
+                    ui.painter()
+                        .layout_no_wrap(PAGES[*page].into(), font.clone(), WHITE)
+                        .size()
+                        .x
+                        + pad
+                } else {
+                    44.
+                }
+            })
+            .collect();
+        let total: f32 = widths.iter().sum::<f32>() + 10.;
+        let left = (bounds.center().x - total * 0.5)
+            .max(logo.right() + 14.)
+            .round();
+        let capsule = Rect::from_min_size(pos2(left, bounds.top() + 18.), vec2(total, 46.));
+        glass(ui.painter(), capsule, 23, 0.);
+        let indicator = ui.painter().add(egui::Shape::Noop);
+        let mut x = capsule.left() + 5.;
+        for (i, (page, code)) in items.into_iter().enumerate() {
+            let rect = Rect::from_min_size(pos2(x, capsule.top() + 5.), vec2(widths[i], 36.));
+            x += widths[i];
+            let response = ui.interact(rect, ui.scope_id().with(("nav", page)), Sense::click());
+            let t = focus(ui, &response, rect, 18);
+            let selected = self.page == page;
+            if selected {
+                let time = 0.22;
+                let slide = ui.ctx().animate_value_with_time(
+                    egui::Id::unique("nav-x"),
+                    rect.left() - capsule.left(),
+                    time,
+                );
+                let width =
+                    ui.ctx()
+                        .animate_value_with_time(egui::Id::unique("nav-w"), rect.width(), time);
+                ui.painter().set(
+                    indicator,
+                    egui::epaint::RectShape::filled(
+                        Rect::from_min_size(
+                            pos2(capsule.left() + slide, rect.top()),
+                            vec2(width, rect.height()),
+                        ),
+                        18,
+                        Color32::WHITE,
+                    ),
+                );
+            } else if t > 0. {
+                ui.painter()
+                    .rect_filled(rect, 18, Color32::from_white_alpha((28. * t) as u8));
+            }
+            let fg = if selected { INK } else { WHITE };
+            if code.is_empty() {
+                ui.painter().text(
+                    rect.center(),
+                    Align2::CENTER_CENTER,
+                    PAGES[page],
+                    font.clone(),
+                    fg,
+                );
+            } else {
+                glyph(ui.painter(), rect.center(), code, 17., fg);
+            }
+            let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+            let response = if code.is_empty() {
+                response
+            } else {
+                response.on_hover_text(PAGES[page])
+            };
+            if response.clicked() {
+                self.page = page;
                 self.detail = None;
                 self.map = None;
             }
@@ -184,6 +216,7 @@ impl ValorShellApp {
     fn featured(&mut self, ui: &mut Ui) {
         let count = self.shelves.featured.len();
         if count == 0 {
+            ui.add_space(NAV_HEIGHT);
             return;
         }
         let now = ui.input(|i| i.time);
@@ -194,41 +227,58 @@ impl ValorShellApp {
             return;
         }
         let mut target = None;
-        let center = rect.right_bottom() - vec2(inset(ui) + 44., 42.);
-        let mut controls = ui.new_child(
-            UiBuilder::new()
-                .max_rect(Rect::from_center_size(center, vec2(88., 40.)))
-                .layout(Layout::left_to_right(Align::Center)),
-        );
-        if tool(&mut controls, icon::CHEVRON_LEFT, "Previous feature", 38.).clicked() {
-            target = Some((idx + count - 1) % count)
-        }
-        if tool(&mut controls, icon::CHEVRON_RIGHT, "Next feature", 38.).clicked() {
-            target = Some((idx + 1) % count)
-        }
-        if rect.width() > 800. {
-            for i in 0..count {
-                let c = center - vec2(65. + (count - 1 - i) as f32 * 18., 0.);
-                let r = Rect::from_center_size(c, vec2(17., 26.));
-                if ui
-                    .interact(r, ui.scope_id().with(("dot", i)), Sense::click())
-                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .clicked()
-                {
-                    target = Some(i)
-                }
-                ui.painter().circle_filled(
-                    c,
-                    if i == idx { 4.5 } else { 3. },
-                    if i == idx {
-                        ui.visuals().hyperlink_color
-                    } else {
-                        Color32::from_white_alpha(130)
-                    },
+        let hovered = ui.rect_contains_pointer(rect);
+        if hovered {
+            for (dx, code, hint, next) in [
+                (
+                    26.,
+                    icon::CHEVRON_LEFT,
+                    "Previous feature",
+                    (idx + count - 1) % count,
+                ),
+                (
+                    rect.width() - 26.,
+                    icon::CHEVRON_RIGHT,
+                    "Next feature",
+                    (idx + 1) % count,
+                ),
+            ] {
+                let at = pos2(rect.left() + dx, rect.center().y);
+                let mut side = ui.new_child(
+                    UiBuilder::new()
+                        .id_salt(hint)
+                        .max_rect(Rect::from_center_size(at, vec2(38., 38.))),
                 );
+                if orb(&mut side, code, hint, 38.).clicked() {
+                    target = Some(next)
+                }
             }
         }
-        if self.shelves.since == 0. || ui.rect_contains_pointer(rect) || !ui.input(|i| i.focused) {
+        // Page dots: the current one stretches into a short capsule.
+        let y = rect.bottom() - HERO_OVERLAP - 26.;
+        let mut x = rect.center().x - ((count - 1) as f32 * 16. + 22.) * 0.5;
+        for i in 0..count {
+            let grow =
+                ui.ctx()
+                    .animate_bool_with_time(egui::Id::unique(("dot", i)), i == idx, 0.25);
+            let width = 7. + 15. * grow;
+            let dot = Rect::from_min_size(pos2(x, y - 3.5), vec2(width, 7.));
+            x += width + 9.;
+            if ui
+                .interact(
+                    dot.expand2(vec2(4., 9.)),
+                    ui.scope_id().with(("dot", i)),
+                    Sense::click(),
+                )
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .clicked()
+            {
+                target = Some(i)
+            }
+            ui.painter()
+                .rect_filled(dot, 4, Color32::from_white_alpha(90 + (165. * grow) as u8));
+        }
+        if self.shelves.since == 0. || hovered || !ui.input(|i| i.focused) {
             self.shelves.since = now;
         }
         let wait = 9. - (now - self.shelves.since);
@@ -236,6 +286,7 @@ impl ValorShellApp {
             target.get_or_insert((idx + 1) % count);
         }
         if let Some(next) = target {
+            self.shelves.previous = idx;
             self.shelves.slide = next;
             self.shelves.changed_at = now;
             self.shelves.since = now;
@@ -248,92 +299,161 @@ impl ValorShellApp {
     pub(super) fn hero(&mut self, ui: &mut Ui, g: &Arc<Group>, home: bool) -> Rect {
         let w = ui.available_width();
         let pad = inset(ui);
-        let h =
-            (ui.ctx().content_rect().height() * if home { 0.575 } else { 0.59 }).clamp(334., 610.);
+        let view = ui.ctx().content_rect().height();
         let m = self.meta.get(&g.key).cloned().unwrap_or_default();
-        let width = (w * 0.49).clamp(352., 660.).min(w - 2. * pad);
-        // Details show the complete synopsis once, allowing long text to flow
-        // below the fade without shifting or stretching the artwork.
-        let extra = if home || m.overview.is_empty() {
-            0.
+        let width = (w * 0.44).clamp(380., 620.).min(w - 2. * pad);
+        let short = view < 620.;
+        let overview = if m.overview.is_empty() {
+            if g.cat == 0 {
+                "A movie from your library"
+            } else {
+                "A series from your library"
+            }
         } else {
-            let text =
-                ui.painter()
-                    .layout(m.overview.clone(), FontId::proportional(14.), WHITE, width);
-            (text.size().y - if h < 400. { 54. } else { 70. })
-                .max(0.)
-                .ceil()
+            &m.overview
         };
-        let (allocated, _) = ui.allocate_exact_size(vec2(w, h + extra), Sense::hover());
+        // The home feature previews two lines; details show the whole synopsis.
+        let summary = wrapped(
+            ui.painter(),
+            overview,
+            FontId::proportional(15.),
+            Color32::from_rgb(210, 210, 214),
+            width,
+            if home { 2 } else { 60 },
+        );
+        let logo = self.art.load(ui.ctx(), "w500", m.title_logo.as_deref());
+        let heading = if logo.is_some() {
+            None
+        } else {
+            let size = (w * 0.043).clamp(34., if short { 44. } else { 68. });
+            Some(wrapped(
+                ui.painter(),
+                name(g, &m),
+                bold(size),
+                WHITE,
+                width,
+                2,
+            ))
+        };
+        let logo_size = logo.as_ref().map(|t| {
+            let factor = (width * 0.8 / t.size_vec2().x)
+                .min(if short { 82. } else { 140. } / t.size_vec2().y);
+            t.size_vec2() * factor
+        });
+        let title_height = heading
+            .as_ref()
+            .map_or_else(|| logo_size.map_or(0., |s| s.y), |h| h.size().y);
+        let bottom = if home { HERO_OVERLAP + 56. } else { 26. };
+        let content = title_height + 16. + 20. + 12. + summary.size().y + 24. + 46.;
+        let base = (view * if home { 0.80 } else { 0.72 }).clamp(360., 900.);
+        let h = base.max(content + bottom + 92.).round();
+        let (allocated, _) = ui.allocate_exact_size(
+            vec2(w, if home { h - HERO_OVERLAP } else { h }),
+            Sense::hover(),
+        );
         let r = Rect::from_min_size(allocated.min, vec2(w, h));
-        if !ui.is_rect_visible(allocated) {
+        if !ui.is_rect_visible(r) {
             return r;
         }
         let p = ui.painter().clone();
         let a = ui.visuals().hyperlink_color;
-        let image = self.art.load(ui.ctx(), "w1280", m.backdrop.as_deref());
-        if let Some(t) = image {
-            let mut area = r;
-            area.min.x = area.max.x - (h * 2.12).min(w);
-            picture(&p, area, &t, 0);
-            fade(
-                &p,
-                Rect::from_min_max(
-                    area.min,
-                    pos2(area.left() + area.width() * 0.50, area.bottom()),
-                ),
-                INK,
-                Color32::TRANSPARENT,
-                false,
-            );
+        // Cross-fade from the previous feature to the new one.
+        let elapsed = ui.input(|i| i.time) - self.shelves.changed_at;
+        let blend = if home {
+            ((elapsed / 0.7) as f32).clamp(0., 1.)
+        } else {
+            1.
+        };
+        if blend < 1. {
+            ui.ctx().request_repaint();
+            if let Some(old) = self.shelves.featured.get(self.shelves.previous).cloned() {
+                let path = self.meta.get(&old.key).and_then(|m| m.backdrop.clone());
+                if let Some(t) = self.art.load(ui.ctx(), "w1280", path.as_deref()) {
+                    picture(&p, r, &t, 0);
+                }
+            }
+        }
+        let eased = blend * blend * (3. - 2. * blend);
+        if let Some(t) = self.art.load(ui.ctx(), "w1280", m.backdrop.as_deref()) {
+            picture_tinted(&p, r, &t, 0, Color32::WHITE.gamma_multiply(eased));
         } else {
             orbit(&p, r, a, &self.lunar)
         }
-        let shade = if w < 850. { 0.92 } else { 0.78 };
-        fade(
+        scrim(
             &p,
-            Rect::from_min_size(r.min, vec2(w * shade, h)),
-            INK,
-            Color32::TRANSPARENT,
+            r,
             false,
+            &[(0., 205), (0.28, 150), (0.52, 45), (0.72, 0)],
         );
-        fade(
+        scrim(
             &p,
-            Rect::from_min_max(r.left_bottom() - vec2(0., h * 0.44), r.max),
-            Color32::TRANSPARENT,
-            INK,
+            r,
             true,
+            &[(0.42, 0), (0.64, 66), (0.80, 165), (0.92, 232), (1., 255)],
         );
-        let elapsed = ui.input(|i| i.time) - self.shelves.changed_at;
-        if home && (0.0..0.38).contains(&elapsed) {
-            p.rect_filled(
-                r,
+        let mut fading = p.clone();
+        fading.multiply_opacity(eased);
+        let left = r.left() + pad;
+        let buttons = pos2(left, r.bottom() - bottom - 46.);
+        let summary_at = buttons - vec2(0., 24. + summary.size().y);
+        let meta_at = summary_at - vec2(0., 12. + 10.);
+        let title_bottom = meta_at.y - 10. - 16.;
+        if let Some(galley) = heading {
+            let at = pos2(left, title_bottom - galley.size().y);
+            fading.galley(
+                at + vec2(0., 2.),
+                galley.clone(),
+                Color32::from_black_alpha(120),
+            );
+            fading.galley(at, galley, WHITE);
+        } else if let (Some(t), Some(size)) = (logo, logo_size) {
+            picture_tinted(
+                &fading,
+                Rect::from_min_size(pos2(left, title_bottom - size.y), size),
+                &t,
                 0,
-                Color32::from_black_alpha(((1. - elapsed / 0.38) * 165.) as u8),
+                Color32::WHITE,
             );
-            ui.ctx().request_repaint();
         }
-        if !home {
-            let mut back = ui.new_child(
-                UiBuilder::new()
-                    .max_rect(Rect::from_min_size(r.min + vec2(pad, 12.), vec2(180., 36.)))
-                    .layout(Layout::left_to_right(Align::Center)),
-            );
-            if tool(&mut back, icon::ARROW_LEFT, "Back to library", 34.).clicked() {
-                self.detail = None
+        let mut facts = vec![CATS[g.cat].to_owned()];
+        facts.extend(m.genres.iter().take(2).cloned());
+        facts.push(year(g, &m));
+        if g.cat == 0 {
+            if let Some(runtime) = m.runtime {
+                facts.push(format!("{} hr {} min", runtime / 60, runtime % 60));
             }
-            small(&mut back, PAGES[self.page]);
+        } else {
+            let n = g.files.len();
+            facts.push(format!("{n} episode{}", if n == 1 { "" } else { "s" }));
         }
-        let base = allocated.left_bottom() + vec2(pad, -if h < 400. { 78. } else { 92. });
-        let actions = Rect::from_min_size(base, vec2(width, 45.));
+        if m.vote_average > 0. {
+            facts.push(format!("★ {:.1}", m.vote_average))
+        }
+        facts.retain(|s| !s.is_empty());
+        let line = wrapped(
+            &fading,
+            &facts.join("  ·  "),
+            medium(13.5),
+            SOFT.lerp_to_gamma(WHITE, 0.35),
+            width.max(520.).min(w - 2. * pad),
+            1,
+        );
+        fading.galley(pos2(left, meta_at.y - line.size().y * 0.5), line, SOFT);
+        fading.galley(summary_at, summary, WHITE);
         let mut row = ui.new_child(
             UiBuilder::new()
-                .max_rect(actions)
+                .max_rect(Rect::from_min_size(buttons, vec2(w - 2. * pad, 46.)))
                 .layout(Layout::left_to_right(Align::Center)),
         );
-        let resume = self
-            .latest(g)
-            .map(|(v, pos)| (v.item.fingerprint.clone(), pos.position_secs));
+        row.spacing_mut().item_spacing.x = 12.;
+        let resume = self.latest(g).map(|(v, pos)| {
+            let label = if g.cat == 0 {
+                "Resume".to_owned()
+            } else {
+                format!("Resume {}", episode_number(v, Some(&m)))
+            };
+            (v.item.fingerprint.clone(), pos.position_secs, label)
+        });
         let first = g
             .files
             .iter()
@@ -346,11 +466,11 @@ impl ValorShellApp {
                         .is_some_and(|p| p.completed)
             })
             .or_else(|| g.files.iter().find(|v| v.available));
-        if let Some((fp, at)) = resume {
-            if pill(&mut row, icon::PLAY, "Resume", true).clicked() {
+        if let Some((fp, at, label)) = resume {
+            if pill(&mut row, icon::PLAY, &label, true).clicked() {
                 self.start(g, &fp, at)
             }
-            if !home && tool(&mut row, icon::REFRESH_CW, "Start over", 36.).clicked() {
+            if !home && orb(&mut row, icon::ROTATE_CCW, "Start over", 46.).clicked() {
                 self.start(g, &fp, 0.)
             }
         } else if let Some(v) = first {
@@ -364,89 +484,8 @@ impl ValorShellApp {
             if pill(&mut row, icon::INFO, "More info", false).clicked() {
                 self.open(g)
             }
-        } else if tool(&mut row, icon::ELLIPSIS, "Match or refresh metadata", 38.).clicked() {
+        } else if orb(&mut row, icon::ELLIPSIS, "Match or refresh metadata", 46.).clicked() {
             self.match_open = !self.match_open;
-        }
-        let line = base - vec2(0., extra) - vec2(0., if h < 400. { 86. } else { 102. });
-        let mut facts = vec![CATS[g.cat].to_owned(), year(g, &m)];
-        if m.vote_average > 0. {
-            facts.push(format!("{:.1} / 10", m.vote_average))
-        }
-        facts.extend(m.genres.iter().take(2).cloned());
-        if g.cat > 0 && home {
-            facts.push(format!("{} episodes", g.files.len()))
-        } else if g.cat == 0 {
-            if let Some(runtime) = m.runtime {
-                facts.insert(2, format!("{runtime} min"));
-            }
-        }
-        facts.retain(|s| !s.is_empty());
-        label_at(
-            ui,
-            Rect::from_center_size(line + vec2(width * 0.5, 0.), vec2(width, 23.)),
-            &facts.join("   ·   "),
-            13.,
-            WHITE,
-        );
-        let overview = if m.overview.is_empty() {
-            if g.cat == 0 {
-                "Movie in your library"
-            } else {
-                "Series in your library"
-            }
-        } else {
-            &m.overview
-        };
-        let mut summary = ui.new_child(
-            UiBuilder::new()
-                .max_rect(Rect::from_min_max(
-                    line + vec2(0., 17.),
-                    base + vec2(width, -8.),
-                ))
-                .layout(Layout::top_down(Align::Min)),
-        );
-        summary.set_clip_rect(summary.max_rect().intersect(ui.clip_rect()));
-        summary.label(
-            RichText::new(if home {
-                crop(
-                    overview,
-                    (width / 8.) as usize * if h < 400. { 2 } else { 3 },
-                )
-            } else {
-                overview.to_owned()
-            })
-            .size(14.)
-            .color(Color32::from_gray(217)),
-        );
-        let titlebox = Rect::from_min_max(
-            pos2(line.x, r.top() + if home { 28. } else { 59. }),
-            line + vec2(width, -22.),
-        );
-        if let Some(logo) = self.art.load(ui.ctx(), "w500", m.title_logo.as_deref()) {
-            let factor = (titlebox.width() * 0.85 / logo.size_vec2().x)
-                .min(titlebox.height().min(142.) / logo.size_vec2().y);
-            let size = logo.size_vec2() * factor;
-            picture(
-                &p,
-                Rect::from_min_size(titlebox.left_bottom() - vec2(0., size.y), size),
-                &logo,
-                0,
-            );
-        } else {
-            let text = name(g, &m);
-            let mut sz = (w * 0.045).clamp(34., 68.);
-            loop {
-                let galley = p.layout(text.into(), bold(sz), WHITE, width);
-                if galley.size().y <= titlebox.height() || sz <= 21. {
-                    p.with_clip_rect(titlebox.intersect(ui.clip_rect())).galley(
-                        titlebox.left_bottom() - vec2(0., galley.size().y.min(titlebox.height())),
-                        galley,
-                        WHITE,
-                    );
-                    break;
-                }
-                sz -= 3.;
-            }
         }
         r
     }
@@ -458,17 +497,20 @@ impl ValorShellApp {
         portrait: bool,
         watch: bool,
     ) {
-        let h = width * if portrait { 1.48 } else { 0.565 };
-        let (rect, response) = ui.allocate_exact_size(vec2(width, h + 51.), Sense::click());
+        let h = (width * if portrait { 1.5 } else { 0.5625 }).round();
+        let (rect, response) = ui.allocate_exact_size(vec2(width, h + 54.), Sense::click());
         if !ui.is_rect_visible(rect) {
             return;
         }
-        let hot = focus(ui, &response, rect, 12);
-        let cover = Rect::from_min_size(rect.min, vec2(width, h)).translate(vec2(0., -2. * hot));
+        let hot = focus(ui, &response, rect, 14);
+        let slot = Rect::from_min_size(rect.min, vec2(width, h));
+        // Lift the artwork toward the viewer, like a focused tvOS tile.
+        let cover = slot.expand2(vec2(width, h) * 0.022 * hot);
         let m = self.meta.get(&g.key).cloned().unwrap_or_default();
         let mut detail = caption(g, &m);
         let mut progress_info = None;
         let mut still = None;
+        let mut left_text = String::new();
         if let Some((v, pos)) = self.latest(g) {
             progress_info = Some((
                 v.item.fingerprint.clone(),
@@ -477,21 +519,23 @@ impl ValorShellApp {
             ));
             if watch {
                 let season = m.season(v);
-                still = season
+                let episode = season
                     .and_then(|sn| m.episodes.get(&sn))
-                    .and_then(|e| e.get(&v.name.ep?))
-                    .and_then(|ep| ep.still_path.as_deref());
+                    .and_then(|e| e.get(&v.name.ep?));
+                still = episode.and_then(|ep| ep.still_path.as_deref());
                 let left = ((pos.duration_secs - pos.position_secs) / 60.)
                     .ceil()
                     .max(1.);
-                detail = format!(
-                    "{}   ·   {left:.0} min left",
-                    if g.cat == 0 {
-                        "Movie".into()
-                    } else {
-                        episode_number(v, Some(&m))
+                left_text = format!("{left:.0} min left");
+                detail = if g.cat == 0 {
+                    "Movie".into()
+                } else {
+                    let number = episode_number(v, Some(&m));
+                    match episode.map(|e| e.title.as_str()).filter(|s| !s.is_empty()) {
+                        Some(title) => format!("{number}  ·  {title}"),
+                        None => number,
                     }
-                );
+                };
             }
         }
         let art = if portrait {
@@ -502,15 +546,26 @@ impl ValorShellApp {
         };
         let p = ui.painter();
         let accent = ui.visuals().hyperlink_color;
-        p.rect_filled(cover, 10, TILE);
+        if hot > 0. {
+            p.add(
+                egui::epaint::Shadow {
+                    offset: [0, 10],
+                    blur: 28,
+                    spread: 2,
+                    color: Color32::from_black_alpha((220. * hot) as u8),
+                }
+                .as_shape(cover, 12),
+            );
+        }
+        p.rect_filled(cover, 12, TILE);
         if let Some(t) = art {
-            picture(p, cover, &t, 10)
+            picture(p, cover, &t, 12)
         } else {
             let cp = p.with_clip_rect(cover.shrink(1.).intersect(ui.clip_rect()));
             fade(
                 &cp,
-                cover.shrink(2.),
-                accent.gamma_multiply(0.32),
+                cover.shrink(3.),
+                accent.gamma_multiply(0.30),
                 Color32::TRANSPARENT,
                 true,
             );
@@ -526,29 +581,47 @@ impl ValorShellApp {
                 SOFT,
             );
         }
-        if hot > 0. && watch {
-            p.rect_filled(cover, 10, Color32::from_black_alpha((hot * 65.) as u8));
-            glyph(
-                p,
-                cover.center(),
-                icon::CIRCLE_PLAY,
-                32.,
-                WHITE.gamma_multiply(hot),
-            );
-        }
         if let Some((_, at, len)) = &progress_info {
-            progress(p, cover.shrink2(vec2(7., 5.)), (*at / len.max(1.)) as f32);
+            let ratio = (*at / len.max(1.)) as f32;
+            if watch {
+                scrim(
+                    p,
+                    Rect::from_min_max(pos2(cover.left(), cover.bottom() - 60.), cover.max)
+                        .shrink2(vec2(1., 0.)),
+                    true,
+                    &[(0., 0), (0.6, 150), (0.86, 196), (1., 120)],
+                );
+                let y = cover.bottom() - 17.;
+                play_shape(p, pos2(cover.left() + 18., y), 11., Color32::WHITE);
+                let text = p.layout_no_wrap(left_text, medium(12.), WHITE);
+                let end = cover.right() - 12. - text.size().x;
+                p.galley(pos2(end, y - text.size().y * 0.5), text, WHITE);
+                progress(
+                    p,
+                    Rect::from_min_max(pos2(cover.left() + 30., y - 2.), pos2(end - 10., y + 2.)),
+                    ratio,
+                );
+            } else {
+                progress(p, cover.shrink2(vec2(10., 8.)), ratio);
+            }
         }
+        p.rect_stroke(
+            cover,
+            12,
+            Stroke::new(1. + hot, Color32::from_white_alpha(22 + (130. * hot) as u8)),
+            egui::StrokeKind::Inside,
+        );
+        let under = vec2(1., h + 10. + 4. * hot);
         label_at(
             ui,
-            Rect::from_min_size(cover.left_bottom() + vec2(0., 6.), vec2(width, 20.)),
+            Rect::from_min_size(rect.min + under, vec2(width, 19.)),
             name(g, &m),
             14.,
             WHITE,
         );
         label_at(
             ui,
-            Rect::from_min_size(cover.left_bottom() + vec2(0., 28.), vec2(width, 17.)),
+            Rect::from_min_size(rect.min + under + vec2(0., 20.), vec2(width, 17.)),
             &detail,
             12.,
             SOFT,
@@ -577,16 +650,16 @@ impl ValorShellApp {
                 UiBuilder::new()
                     .max_rect(Rect::from_min_size(
                         r.left_center() + vec2(pad, -103.),
-                        vec2((r.width() * 0.53).max(310.), 240.),
+                        vec2((r.width() * 0.53).max(310.), 260.),
                     ))
                     .layout(Layout::top_down(Align::Min)),
             );
             body.label(
                 RichText::new("Your cinema,\nunder one moon.")
-                    .font(bold((r.width() * 0.041).clamp(30., 58.))),
+                    .font(bold((r.width() * 0.043).clamp(32., 62.))),
             );
             small(&mut body, "Choose a local folder to start your library.");
-            body.add_space(12.);
+            body.add_space(16.);
             if pill(&mut body, icon::FOLDER_OPEN, "Choose folders", true).clicked() {
                 self.page = 6;
                 self.settings_tab = 0;
@@ -596,14 +669,19 @@ impl ValorShellApp {
         self.featured(ui);
         let pad = inset(ui);
         for i in 0..6 {
-            let list = &self.shelves.rows[i];
-            if list.is_empty() {
+            let length = self.shelves.rows[i].len();
+            if length == 0 {
                 continue;
             }
-            let length = list.len();
-            let columns = ((ui.available_width() - pad) / 275.).clamp(2.15, 6.3);
-            let width = ((ui.available_width() - pad) / (columns.floor() + 0.34) - 14.).floor();
-            let mut step = 0.;
+            let portrait = i == 1;
+            let gap = 18.;
+            let span = ui.available_width() - pad;
+            let columns = if portrait {
+                (span / 205.).clamp(3.2, 9.)
+            } else {
+                (span / 320.).clamp(2.15, 5.4)
+            };
+            let width = (span / (columns.floor() + 0.3) - gap).floor();
             ui.horizontal(|ui| {
                 ui.add_space(pad);
                 let name = match i {
@@ -611,53 +689,81 @@ impl ValorShellApp {
                     1 => "Recently Added",
                     _ => PAGES[i],
                 };
-                if ui
+                let mut open = ui
                     .add(
-                        egui::Label::new(RichText::new(name).font(bold(19.))).sense(Sense::click()),
+                        egui::Label::new(RichText::new(name).font(semi(20.)))
+                            .selectable(false)
+                            .sense(Sense::click()),
                     )
-                    .clicked()
-                    && i >= 2
-                {
-                    self.page = i;
+                    .clicked();
+                if i >= 2 {
+                    open |= tool(ui, icon::CHEVRON_RIGHT, "Open category", 26.).clicked();
                 }
-                if i >= 2 && tool(ui, icon::CHEVRON_RIGHT, "Open category", 24.).clicked() {
+                if open && i >= 2 {
                     self.page = i;
-                }
-                if length as f32 > columns.floor() {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.add_space(pad);
-                        if tool(ui, icon::CHEVRON_RIGHT, "Scroll right", 30.).clicked() {
-                            step = -1.
-                        }
-                        if tool(ui, icon::CHEVRON_LEFT, "Scroll left", 30.).clicked() {
-                            step = 1.
-                        }
-                    });
                 }
             });
-            let height = width * 0.565 + 55.;
-            shelf_scroll(i, height).show_viewport(ui, |ui, v| {
-                ui.set_min_size(vec2(2. * pad + (width + 14.) * length as f32 - 14., height));
+            let cover = (width * if portrait { 1.5 } else { 0.5625 }).round();
+            let height = cover + 54. + 24.;
+            let memory = egui::Id::unique(("shelf-step", i));
+            let step = ui.data_mut(|d| d.remove_temp::<f32>(memory)).unwrap_or(0.);
+            let out = shelf_scroll(i, height).show_viewport(ui, |ui, v| {
+                ui.set_min_size(vec2(2. * pad + (width + gap) * length as f32 - gap, height));
                 if step != 0. {
-                    ui.scroll_with_delta(vec2(step * (width + 14.) * columns.floor(), 0.))
+                    ui.scroll_with_delta(vec2(step * (width + gap) * columns.floor(), 0.))
                 }
-                let start = ((v.left() - pad) / (width + 14.)).floor().max(0.) as usize;
-                let end = ((v.right() - pad) / (width + 14.)).ceil() as usize;
+                let start = ((v.left() - pad) / (width + gap)).floor().max(0.) as usize;
+                let end = ((v.right() - pad) / (width + gap)).ceil() as usize;
                 for j in start..end.min(length) {
                     let g = self.shelves.rows[i][j].clone();
                     let mut card = ui.new_child(
                         UiBuilder::new()
                             .id_salt((i, j))
                             .max_rect(Rect::from_min_size(
-                                ui.max_rect().min + vec2(pad + j as f32 * (width + 14.), 0.),
-                                vec2(width, height),
+                                ui.max_rect().min + vec2(pad + j as f32 * (width + gap), 12.),
+                                vec2(width, height - 24.),
                             ))
                             .layout(Layout::top_down(Align::Min)),
                     );
-                    self.card(&mut card, &g, width, false, i == 0);
+                    self.card(&mut card, &g, width, portrait, i == 0);
                 }
             });
-            ui.add_space(14.);
+            // Paging arrows appear at the edges only while pointing at a row.
+            let view = out.inner_rect;
+            if ui.rect_contains_pointer(view) {
+                let offset = out.state.offset().x;
+                for (show, x, code, hint, dir) in [
+                    (
+                        offset > 1.,
+                        view.left() + 26.,
+                        icon::CHEVRON_LEFT,
+                        "Scroll left",
+                        1.,
+                    ),
+                    (
+                        offset + view.width() < out.content_size.x - 1.,
+                        view.right() - 26.,
+                        icon::CHEVRON_RIGHT,
+                        "Scroll right",
+                        -1.,
+                    ),
+                ] {
+                    if !show {
+                        continue;
+                    }
+                    let at = pos2(x, view.top() + 12. + cover * 0.5);
+                    let mut arrow = ui.new_child(
+                        UiBuilder::new()
+                            .id_salt((i, hint))
+                            .max_rect(Rect::from_center_size(at, vec2(40., 40.))),
+                    );
+                    if orb(&mut arrow, code, hint, 40.).clicked() {
+                        ui.data_mut(|d| d.insert_temp(memory, dir as f32));
+                        ui.ctx().request_repaint();
+                    }
+                }
+            }
+            ui.add_space(8.);
         }
     }
 }

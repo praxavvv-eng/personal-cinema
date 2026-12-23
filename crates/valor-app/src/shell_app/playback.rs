@@ -29,12 +29,12 @@ fn flyout(ui: &mut Ui, code: &str, title: &str, size: f32, width: f32, body: imp
     let popup = egui::Popup::from_toggle_button_response(&button)
         .align(egui::emath::RectAlign::TOP_END)
         .align_alternatives(&[])
-        .gap(46.)
+        .gap(16.)
         .width(width)
         .frame(
             Frame::new()
-                .fill(Color32::from_rgba_unmultiplied(21, 21, 26, 250))
-                .corner_radius(17)
+                .fill(Color32::from_rgba_unmultiplied(30, 30, 33, 247))
+                .corner_radius(22)
                 .inner_margin(10)
                 .stroke(Stroke::new(1., Color32::from_white_alpha(28)))
                 .shadow(ui.visuals().popup_shadow),
@@ -641,18 +641,13 @@ impl ValorShellApp {
                 FontId::proportional(16.),
                 WHITE,
             );
-        } else if s.state == State::Loading {
-            p.text(
-                r.center(),
-                Align2::CENTER_CENTER,
-                "Opening video…",
-                FontId::proportional(16.),
-                WHITE,
-            );
+        } else if matches!(s.state, State::Loading | State::Buffering) {
+            spinner(&p, r.center(), ctx.input(|i| i.time));
+            ctx.request_repaint_after(Duration::from_millis(30));
         }
         let hovering = ctx.input(|i| {
             i.pointer.hover_pos().is_some_and(|pt| {
-                r.contains(pt) && (pt.y > r.bottom() - 106. || pt.y < r.top() + 56.)
+                r.contains(pt) && (pt.y > r.bottom() - 170. || pt.y < r.top() + 84.)
             })
         });
         let show = visible(
@@ -665,33 +660,8 @@ impl ValorShellApp {
             egui::Popup::is_any_open(&ctx),
             self.play.drag.is_some(),
         );
-        if let Some((time, text)) = &self.play.feedback {
-            if time.elapsed() < Duration::from_millis(800) || self.play.held.is_some_and(|v| v.2) {
-                let c = r.center_top() + vec2(0., r.height() * 0.18);
-                p.rect_filled(
-                    Rect::from_center_size(c, vec2(128., 36.)),
-                    18,
-                    Color32::from_black_alpha(173),
-                );
-                p.text(c, Align2::CENTER_CENTER, text, medium(15.), WHITE);
-            }
-        }
-        if show {
-            fade(
-                &p,
-                Rect::from_min_size(r.min, vec2(r.width(), 90.)),
-                Color32::from_black_alpha(175),
-                Color32::TRANSPARENT,
-                true,
-            );
-            fade(
-                &p,
-                Rect::from_min_max(r.left_bottom() - vec2(0., 165.), r.max),
-                Color32::TRANSPARENT,
-                Color32::from_black_alpha(222),
-                true,
-            );
-        }
+        // Controls dissolve in and out instead of snapping.
+        let opacity = ctx.animate_bool_with_time(egui::Id::unique("player-chrome"), show, 0.24);
         ctx.request_repaint_after(Duration::from_millis(if s.state == State::Playing {
             80
         } else if s.state == State::Loading {
@@ -701,8 +671,8 @@ impl ValorShellApp {
         }));
         let mut center = r;
         if show {
-            center.min.y += 65.;
-            center.max.y -= 112.;
+            center.min.y += 80.;
+            center.max.y -= 160.;
         }
         let click = ui.interact(center, ui.scope_id().with("screen"), Sense::click());
         // The first half of a double click must not pause the movie.
@@ -710,7 +680,7 @@ impl ValorShellApp {
         if click.double_clicked() {
             self.play.click_due = None;
             self.full(&ctx);
-        } else if click.clicked() {
+        } else if click.clicked() && !egui::Popup::is_any_open(&ctx) {
             self.play.click_due =
                 Some(now + ctx.options(|o| o.input_options.max_double_click_delay));
         }
@@ -722,58 +692,205 @@ impl ValorShellApp {
                 ctx.request_repaint_after(Duration::from_secs_f64(due - now));
             }
         }
+        if let Some((time, text)) = &self.play.feedback {
+            if time.elapsed() < Duration::from_millis(800) || self.play.held.is_some_and(|v| v.2) {
+                let c = r.center_top() + vec2(0., r.height() * 0.17);
+                let text = p.layout_no_wrap(text.clone(), semi(15.), WHITE);
+                let back = Rect::from_center_size(c, vec2((text.size().x + 44.).max(96.), 40.));
+                glass(&p, back, 20, 0.);
+                p.galley(c - text.size() * 0.5, text, WHITE);
+            }
+        }
+        // Offer the following episode during the closing seconds.
+        let remaining = s.duration_secs - s.position_secs;
+        if s.queue_index + 1 < s.queue.len()
+            && s.duration_secs > 120.
+            && remaining > 0.
+            && remaining < 30.
+            && matches!(s.state, State::Playing | State::Paused)
+        {
+            // Fixed height, so it never moves away from a pointer that wakes the controls.
+            let lift = 142.;
+            let mut next = ui.new_child(
+                UiBuilder::new()
+                    .id_salt("next-up")
+                    .max_rect(Rect::from_min_max(
+                        pos2(r.right() - 300., r.bottom() - lift - 46.),
+                        pos2(r.right() - 40., r.bottom() - lift),
+                    ))
+                    .layout(Layout::right_to_left(Align::Center)),
+            );
+            if pill(&mut next, icon::SKIP_FORWARD, "Next episode", true).clicked() {
+                self.skip_item(&s, true);
+                return;
+            }
+        }
         if !show {
             ctx.set_cursor_icon(egui::CursorIcon::None);
-            return;
+            if opacity <= 0. {
+                return;
+            }
         }
-        let wide = r.width() > 820.;
-        let pad = if wide { 28. } else { 14. };
-        let hi = r.left_top() + vec2(pad, 14.);
-        let mut top = ui.new_child(
-            UiBuilder::new()
-                .max_rect(Rect::from_min_size(hi, vec2(r.width() - 2. * pad, 40.)))
-                .layout(Layout::left_to_right(Align::Center)),
+        let wide = r.width() > 900.;
+        let pad = if wide { 40. } else { 18. };
+        let mut faded = p.clone();
+        faded.multiply_opacity(opacity);
+        scrim(
+            &faded,
+            Rect::from_min_size(r.min, vec2(r.width(), 140.)),
+            true,
+            &[(0., 175), (0.5, 80), (1., 0)],
         );
-        if tool(&mut top, icon::ARROW_LEFT, "Back to library", 38.).clicked() {
+        scrim(
+            &faded,
+            Rect::from_min_max(pos2(r.left(), r.bottom() - 300.), r.max),
+            true,
+            &[(0., 0), (0.4, 70), (0.7, 165), (1., 230)],
+        );
+        let mut chrome = ui.new_child(UiBuilder::new().id_salt("chrome").max_rect(r));
+        chrome.set_opacity(opacity);
+        let mut back = chrome.new_child(
+            UiBuilder::new()
+                .id_salt("back")
+                .max_rect(Rect::from_min_size(r.min + vec2(pad, 24.), vec2(46., 46.))),
+        );
+        if orb(&mut back, icon::ARROW_LEFT, "Back to library  Esc", 46.).clicked() {
             self.leave(&ctx);
             return;
         }
-        if let Some(g) = &self.playing {
-            let title = self.meta.get(&g.key).map_or(&g.title, |m| &m.name);
-            let suffix = g
-                .files
-                .iter()
-                .find(|v| Some(Path::new(&v.item.file_path)) == s.path.as_deref() && g.cat != 0)
-                .map(|v| {
-                    format!(
-                        "    /    {}",
-                        episode_number(v, self.meta.get(&g.key).map(AsRef::as_ref))
-                    )
-                })
-                .unwrap_or_default();
-            top.add(
-                egui::Label::new(RichText::new(format!("{title}{suffix}")).font(medium(16.)))
-                    .truncate(),
-            );
-        }
+        let loading = matches!(s.state, State::Loading | State::Idle | State::Error);
+        let (title, subtitle) = self.now_playing(&s);
         // Resume position is known before the new file's duration and volume.
-        // Keep the back button available while opening, without a false 100% seek.
-        if matches!(s.state, State::Loading | State::Idle | State::Error) {
+        // Keep the back button and title while opening, without a false 100% seek.
+        if loading {
+            faded.text(
+                r.left_bottom() + vec2(pad, -60.),
+                Align2::LEFT_BOTTOM,
+                title,
+                bold(28.),
+                WHITE,
+            );
             return;
         }
-        let bar = Rect::from_min_max(
-            r.left_bottom() + vec2(pad, -102.),
-            r.right_bottom() - vec2(pad, 14.),
+
+        // Volume, top right.
+        let slider = if wide { 120. } else { 80. };
+        let volume_box = Rect::from_min_size(
+            pos2(r.right() - pad - slider - 70., r.top() + 24.),
+            vec2(slider + 70., 46.),
         );
-        let accent = ui.visuals().hyperlink_color;
-        let mut row = ui.new_child(
+        glass(chrome.painter(), volume_box, 23, 0.);
+        let mut sound = chrome.new_child(
             UiBuilder::new()
-                .max_rect(bar.shrink2(vec2(if wide { 78. } else { 68. }, 0.)))
-                .layout(Layout::top_down(Align::Min)),
+                .id_salt("sound")
+                .max_rect(volume_box.shrink2(vec2(6., 4.)))
+                .layout(Layout::left_to_right(Align::Center)),
         );
-        row.spacing_mut().item_spacing = vec2(if wide { 7. } else { 2. }, 4.);
-        let (seek, drag) =
-            row.allocate_exact_size(vec2(row.available_width(), 20.), Sense::click_and_drag());
+        if tool(
+            &mut sound,
+            if s.muted {
+                icon::VOLUME_X
+            } else {
+                icon::VOLUME_2
+            },
+            "Mute  M",
+            36.,
+        )
+        .clicked()
+        {
+            self.command(Cmd::SetMute {
+                token,
+                muted: !s.muted,
+            });
+        }
+        sound.spacing_mut().slider_width = slider;
+        sound.spacing_mut().slider_rail_height = 5.;
+        sound.spacing_mut().interact_size.y = 16.;
+        let visuals = sound.visuals_mut();
+        visuals.slider_trailing_fill = true;
+        visuals.selection.bg_fill = Color32::WHITE;
+        visuals.widgets.inactive.bg_fill = Color32::from_white_alpha(60);
+        visuals.widgets.inactive.fg_stroke.color = WHITE;
+        let mut volume = s.volume;
+        if sound
+            .add(
+                egui::Slider::new(&mut volume, 0.0..=100.)
+                    .show_value(false)
+                    .handle_shape(egui::style::HandleShape::Circle),
+            )
+            .on_hover_text(format!("Volume  {volume:.0}%   ↑ ↓"))
+            .changed()
+        {
+            self.command(Cmd::SetVolume { token, volume });
+        }
+
+        // Transport, centred on the picture.
+        let step = self.prefs.interval;
+        let spread = if wide { 138. } else { 100. };
+        let paused = s.state == State::Paused;
+        for (dx, size, dir) in [(-spread, 68., -1), (0., 90., 0), (spread, 68., 1)] {
+            let rect = Rect::from_center_size(r.center() + vec2(dx, 0.), vec2(size, size));
+            let button =
+                chrome.interact(rect, chrome.scope_id().with(("move", dir)), Sense::click());
+            let hot = focus(&chrome, &button, rect, (size * 0.5) as u8);
+            let painter = chrome.painter();
+            glass(painter, rect.expand(hot * 3.), 255, hot);
+            let at = rect.center();
+            if dir == 0 {
+                if paused {
+                    play_shape(painter, at + vec2(3., 0.), 34., Color32::WHITE);
+                } else {
+                    pause_shape(painter, at, 32., Color32::WHITE);
+                }
+            } else {
+                glyph(
+                    painter,
+                    at,
+                    if dir < 0 {
+                        icon::ROTATE_CCW
+                    } else {
+                        icon::ROTATE_CW
+                    },
+                    36.,
+                    WHITE,
+                );
+                painter.text(
+                    at + vec2(0., 1.),
+                    Align2::CENTER_CENTER,
+                    step,
+                    semi(11.),
+                    WHITE,
+                );
+            }
+            let hint = match dir {
+                0 => "Play or pause  Space".to_owned(),
+                -1 => format!("Back {step}s  ←"),
+                _ => format!("Forward {step}s  →"),
+            };
+            if button
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text(hint)
+                .clicked()
+            {
+                if dir == 0 {
+                    self.command(Cmd::Toggle { token })
+                } else {
+                    self.seek_by(&s, dir)
+                }
+            }
+        }
+
+        // Timeline.
+        let y = r.bottom() - 54.;
+        let seek = Rect::from_min_max(
+            pos2(r.left() + pad, y - 13.),
+            pos2(r.right() - pad, y + 13.),
+        );
+        let drag = chrome.interact(
+            seek,
+            chrome.scope_id().with("timeline"),
+            Sense::click_and_drag(),
+        );
         if s.duration_secs > 0. {
             if (drag.dragged() || drag.clicked() || drag.drag_stopped())
                 && drag.interact_pointer_pos().is_some()
@@ -794,197 +911,77 @@ impl ValorShellApp {
         }
         let at = self.play.drag.unwrap_or(s.position_secs);
         let frac = timeline_fraction(at, s.duration_secs);
-        let line = Rect::from_center_size(seek.center(), vec2(seek.width(), 4.));
-        row.painter()
-            .rect_filled(line, 2, Color32::from_white_alpha(90));
-        row.painter().rect_filled(
-            Rect::from_min_size(line.min, vec2(line.width() * frac, 4.)),
-            2,
-            ui.visuals().hyperlink_color,
+        let grow = ctx.animate_bool_with_time(
+            egui::Id::unique("timeline-grow"),
+            drag.hovered() || drag.dragged(),
+            0.14,
         );
+        let thick = 5. + 4. * grow;
+        let line = Rect::from_center_size(seek.center(), vec2(seek.width(), thick));
+        let painter = chrome.painter().clone();
+        painter.rect_filled(line, 5, Color32::from_white_alpha(70));
+        painter.rect_filled(
+            Rect::from_min_size(line.min, vec2(line.width() * frac, thick)),
+            5,
+            Color32::WHITE,
+        );
+        if grow > 0. {
+            painter.circle_filled(
+                line.left_center() + vec2(line.width() * frac, 0.),
+                8. * grow,
+                Color32::WHITE,
+            );
+        }
+        for (x, text, anchor) in [
+            (seek.left(), clock(at), Align2::LEFT_CENTER),
+            (
+                seek.right(),
+                format!("−{}", clock((s.duration_secs - at).max(0.))),
+                Align2::RIGHT_CENTER,
+            ),
+        ] {
+            painter.text(
+                pos2(x, y + 24.),
+                anchor,
+                text,
+                medium(12.5),
+                Color32::from_rgb(208, 208, 212),
+            );
+        }
         if let Some(point) = drag.hover_pos() {
             let ratio = ((point.x - seek.left()) / seek.width()).clamp(0., 1.);
-            row.painter().text(
-                pos2(
-                    point.x.clamp(seek.left() + 34., seek.right() - 34.),
-                    seek.top() - 12.,
-                ),
+            let c = pos2(
+                point.x.clamp(seek.left() + 36., seek.right() - 36.),
+                y - 27.,
+            );
+            glass(&painter, Rect::from_center_size(c, vec2(72., 28.)), 14, 0.);
+            painter.text(
+                c,
                 Align2::CENTER_CENTER,
                 clock(ratio as f64 * s.duration_secs),
                 medium(13.),
                 WHITE,
             );
         }
-        row.painter().circle_filled(
-            line.left_center() + vec2(line.width() * frac, 0.),
-            if drag.hovered() { 7. } else { 5. },
-            WHITE,
-        );
 
-        for (x, secs, anchor) in [
-            (bar.left(), at, Align2::LEFT_CENTER),
-            (bar.right(), s.duration_secs, Align2::RIGHT_CENTER),
-        ] {
-            p.text(
-                pos2(x, seek.center().y),
-                anchor,
-                clock(secs),
-                medium(if wide { 14. } else { 12. }),
-                WHITE,
-            );
-        }
-        let size = if wide { 43. } else { 34. };
-        let gap = if wide { 8. } else { 2. };
-        let mid = pos2(bar.center().x, bar.bottom() - size * 0.5 - 5.);
-        let count = if s.queue.len() > 1 { 5. } else { 3. };
-        let center_width = count * size + (count - 1.) * gap + 10.;
-        let mut make_row = |area: Rect, right: bool| {
-            let mut child = ui.new_child(UiBuilder::new().max_rect(area).layout(if right {
-                Layout::right_to_left(Align::Center)
-            } else {
-                Layout::left_to_right(Align::Center)
-            }));
-            child.spacing_mut().item_spacing.x = gap;
-            child
-        };
-        let middle = Rect::from_center_size(mid, vec2(center_width, size + 10.));
-        let mut transport = make_row(middle, false);
-        let step = self.prefs.interval;
-        if s.queue.len() > 1
-            && transport
-                .add_enabled_ui(s.queue_index > 0, |ui| {
-                    tool(ui, icon::SKIP_BACK, "Previous episode  P", size)
-                })
-                .inner
-                .clicked()
-        {
-            self.skip_item(&s, false);
-        }
-        if tool(
-            &mut transport,
-            icon::REWIND,
-            &format!("Back {step}s  ←"),
-            size,
-        )
-        .clicked()
-        {
-            self.seek_by(&s, -1)
-        }
-        let paused = s.state == State::Paused;
-        let (box_rect, toggle) =
-            transport.allocate_exact_size(egui::Vec2::splat(size + 10.), Sense::click());
-        let hot = focus(&transport, &toggle, box_rect, 28);
-        p.circle_filled(box_rect.center(), size * 0.5 + hot * 2., WHITE);
-        glyph(
-            &p,
-            box_rect.center() + vec2(if paused { 1.5 } else { 0. }, 0.),
-            if paused { icon::PLAY } else { icon::PAUSE },
-            size * 0.55,
-            INK,
+        // Options capsule, bottom right above the timeline.
+        let queue = s.queue.len() > 1;
+        let count = if queue { 7. } else { 5. };
+        let tray = Rect::from_min_size(
+            pos2(r.right() - pad - (count * 40. + 10.), y - 72.),
+            vec2(count * 40. + 10., 48.),
         );
-        if toggle
-            .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .on_hover_text("Play or pause  Space")
-            .clicked()
-        {
-            self.command(Cmd::Toggle { token })
-        }
-        if tool(
-            &mut transport,
-            icon::FAST_FORWARD,
-            &format!("Forward {step}s  →"),
-            size,
-        )
-        .clicked()
-        {
-            self.seek_by(&s, 1)
-        }
-        if s.queue.len() > 1
-            && transport
-                .add_enabled_ui(s.queue_index + 1 < s.queue.len(), |ui| {
-                    tool(ui, icon::SKIP_FORWARD, "Next episode  N", size)
-                })
-                .inner
-                .clicked()
-        {
-            self.skip_item(&s, true);
-        }
-        let mut sound = make_row(
-            Rect::from_min_max(
-                pos2(bar.left(), middle.top()),
-                pos2(middle.left() - 5., middle.bottom()),
-            ),
-            false,
+        glass(chrome.painter(), tray, 24, 0.);
+        let mut side = chrome.new_child(
+            UiBuilder::new()
+                .id_salt("tray")
+                .max_rect(tray.shrink2(vec2(5., 5.)))
+                .layout(Layout::left_to_right(Align::Center)),
         );
-        if tool(
-            &mut sound,
-            if s.muted {
-                icon::VOLUME_X
-            } else {
-                icon::VOLUME_2
-            },
-            "Mute  M",
-            size,
-        )
-        .clicked()
-        {
-            self.command(Cmd::SetMute {
-                token,
-                muted: !s.muted,
-            });
-        }
-        sound.spacing_mut().slider_width = if wide { 108. } else { 70. };
-        sound.spacing_mut().interact_size.y = 16.;
-        sound.visuals_mut().slider_trailing_fill = true;
-        sound.visuals_mut().selection.bg_fill = accent;
-        sound.visuals_mut().widgets.inactive.fg_stroke.color = WHITE;
-        let mut volume = s.volume;
-        if sound
-            .add(
-                egui::Slider::new(&mut volume, 0.0..=100.)
-                    .show_value(false)
-                    .handle_shape(egui::style::HandleShape::Circle),
-            )
-            .on_hover_text(format!("Volume  {volume:.0}%   ↑ ↓"))
-            .changed()
-        {
-            self.command(Cmd::SetVolume { token, volume });
-        }
-        let mut side = make_row(
-            Rect::from_min_max(
-                pos2(middle.right() + 5., middle.top()),
-                pos2(bar.right(), middle.bottom()),
-            ),
-            true,
-        );
-        if tool(
-            &mut side,
-            if self.play.full {
-                icon::MINIMIZE
-            } else {
-                icon::MAXIMIZE
-            },
-            "Fullscreen  F",
-            size,
-        )
-        .clicked()
-        {
-            self.full(&ctx)
-        }
-        flyout(&mut side, icon::RATIO, "Video size", size, 262., |ui| {
-            let hints = [
-                "Show the complete picture",
-                "Crop to fill the screen",
-                "Use the source resolution",
-            ];
-            for (i, name) in settings::FITS.iter().enumerate() {
-                if option_row(ui, name, hints[i], self.prefs.fit == i) {
-                    self.prefs.fit = i;
-                    self.display_options(token);
-                    self.save_prefs(&ctx);
-                }
-            }
-        });
+        side.spacing_mut().item_spacing.x = 2.;
+        let size = 38.;
+        self.track_menu(&mut side, &s, size, false);
+        self.track_menu(&mut side, &s, size, true);
         flyout(&mut side, icon::GAUGE, "Playback speed", size, 220., |ui| {
             for speed in [0.5, 0.75, 1., 1.25, 1.5, 1.75, 2.] {
                 let name = if speed == 1. {
@@ -999,8 +996,122 @@ impl ValorShellApp {
                 }
             }
         });
-        self.track_menu(&mut side, &s, size, true);
-        self.track_menu(&mut side, &s, size, false);
+        flyout(&mut side, icon::RATIO, "Video size", size, 262., |ui| {
+            let hints = [
+                "Show the complete picture",
+                "Crop to fill the screen",
+                "Use the source resolution",
+            ];
+            for (i, name) in settings::FITS.iter().enumerate() {
+                if option_row(ui, name, hints[i], self.prefs.fit == i) {
+                    self.prefs.fit = i;
+                    self.display_options(token);
+                    self.save_prefs(&ctx);
+                }
+            }
+        });
+        if queue {
+            if side
+                .add_enabled_ui(s.queue_index > 0, |ui| {
+                    tool(ui, icon::SKIP_BACK, "Previous episode  P", size)
+                })
+                .inner
+                .clicked()
+            {
+                self.skip_item(&s, false);
+            }
+            if side
+                .add_enabled_ui(s.queue_index + 1 < s.queue.len(), |ui| {
+                    tool(ui, icon::SKIP_FORWARD, "Next episode  N", size)
+                })
+                .inner
+                .clicked()
+            {
+                self.skip_item(&s, true);
+            }
+        }
+        if tool(
+            &mut side,
+            if self.play.full {
+                icon::MINIMIZE
+            } else {
+                icon::MAXIMIZE
+            },
+            "Fullscreen  F",
+            size,
+        )
+        .clicked()
+        {
+            self.full(&ctx)
+        }
+
+        // What is playing, bottom left.
+        let room = (tray.left() - r.left() - pad - 24.).max(120.);
+        let heading = wrapped(
+            &faded,
+            &title,
+            bold(if wide { 30. } else { 21. }),
+            WHITE,
+            room,
+            1,
+        );
+        let base = y - 24.;
+        let heading_at = pos2(r.left() + pad, base - heading.size().y);
+        faded.galley(heading_at, heading, WHITE);
+        if !subtitle.is_empty() {
+            let line = wrapped(
+                &faded,
+                &subtitle,
+                medium(13.5),
+                Color32::from_rgb(200, 200, 205),
+                room,
+                1,
+            );
+            faded.galley(heading_at - vec2(0., line.size().y + 3.), line, SOFT);
+        }
+    }
+
+    fn now_playing(&self, s: &PlayerSnapshot) -> (String, String) {
+        let Some(g) = &self.playing else {
+            return Default::default();
+        };
+        let meta = self.meta.get(&g.key);
+        let title = meta
+            .map(|m| m.name.as_str())
+            .filter(|n| !n.is_empty())
+            .unwrap_or(&g.title)
+            .to_owned();
+        let subtitle = g
+            .files
+            .iter()
+            .find(|v| Some(Path::new(&v.item.file_path)) == s.path.as_deref() && g.cat != 0)
+            .map(|v| {
+                let number = episode_number(v, meta.map(AsRef::as_ref));
+                let name = meta.and_then(|m| {
+                    m.episodes
+                        .get(&m.season(v)?)?
+                        .get(&v.name.ep?)
+                        .map(|e| e.title.clone())
+                });
+                match name.filter(|n| !n.is_empty()) {
+                    Some(name) => format!("{number}  ·  {name}"),
+                    None => number,
+                }
+            })
+            .unwrap_or_default();
+        (title, subtitle)
+    }
+}
+
+fn spinner(p: &egui::Painter, c: egui::Pos2, time: f64) {
+    let head = time as f32 * 5.5;
+    for i in 0..22 {
+        let a = head - i as f32 * 0.19;
+        p.circle_filled(
+            c + vec2(a.cos(), a.sin()) * 22.,
+            2.2,
+            Color32::from_white_alpha(255 - i * 11),
+        );
     }
 }
 
