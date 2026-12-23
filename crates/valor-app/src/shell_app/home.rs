@@ -46,7 +46,7 @@ fn crop(s: &str, n: usize) -> String {
     let t = s.chars().take(n).collect::<String>();
     format!("{}…", t.rsplit_once(' ').map_or(t.as_str(), |a| a.0))
 }
-fn orbit(p: &egui::Painter, r: Rect, a: Color32) {
+fn orbit(p: &egui::Painter, r: Rect, a: Color32, lunar: &egui::TextureHandle) {
     let p = p.with_clip_rect(r.intersect(p.clip_rect()));
     let c = r.center() + vec2(r.width() * 0.24, 0.);
     let size = r.height() * 0.31;
@@ -54,8 +54,12 @@ fn orbit(p: &egui::Painter, r: Rect, a: Color32) {
         let f = i as f32 / 38.;
         p.circle_filled(c, size * (1. + 1.5 * f), a.gamma_multiply(0.055 * (1. - f)));
     }
-    p.circle_filled(c, size, a);
-    p.circle_filled(c + vec2(size * 0.22, -size * 0.13), size * 0.98, INK);
+    picture(
+        &p,
+        Rect::from_center_size(c, vec2(size * 2., size * 2.)),
+        lunar,
+        0,
+    );
     for i in 0..3 {
         p.circle_stroke(
             c,
@@ -69,7 +73,12 @@ impl ValorShellApp {
         let bounds = ui.max_rect();
         let cx = bounds.center().x;
         let a = ui.visuals().hyperlink_color;
-        mark(ui.painter(), pos2(cx, 34.), 18., a);
+        picture(
+            ui.painter(),
+            Rect::from_center_size(pos2(cx, 34.), vec2(38., 38.)),
+            &self.lunar,
+            0,
+        );
         ui.painter().text(
             pos2(cx, 65.),
             Align2::CENTER_CENTER,
@@ -278,7 +287,7 @@ impl ValorShellApp {
                 false,
             );
         } else {
-            orbit(&p, r, a)
+            orbit(&p, r, a, &self.lunar)
         }
         let shade = if w < 850. { 0.92 } else { 0.78 };
         fade(
@@ -563,7 +572,7 @@ impl ValorShellApp {
                 vec2(ui.available_width(), ui.ctx().content_rect().height() - 8.),
                 Sense::hover(),
             );
-            orbit(ui.painter(), r, ui.visuals().hyperlink_color);
+            orbit(ui.painter(), r, ui.visuals().hyperlink_color, &self.lunar);
             let mut body = ui.new_child(
                 UiBuilder::new()
                     .max_rect(Rect::from_min_size(

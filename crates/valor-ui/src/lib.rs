@@ -164,18 +164,18 @@ pub fn fade(p: &Painter, r: Rect, from: Color32, to: Color32, vertical: bool) {
     m.add_triangle(0, 2, 3);
     p.add(m);
 }
-pub fn mark(p: &Painter, c: Pos2, r: f32, a: Color32) {
-    p.circle_filled(c, r, a);
-    p.circle_filled(c + vec2(0.36, -0.25) * r, r * 0.81, INK);
-    p.add(Shape::convex_polygon(
-        vec![
-            c + vec2(0.01, -0.43) * r,
-            c + vec2(0.70, 0.) * r,
-            c + vec2(0.01, 0.43) * r,
-        ],
-        WHITE,
-        Stroke::NONE,
-    ));
+pub fn lunar_mark(ctx: &Context) -> TextureHandle {
+    let img = image::load_from_memory(include_bytes!("../../../assets/cinema.png"))
+        .expect("embedded Lunar mark")
+        .into_rgba8();
+    ctx.load_texture(
+        "Lunar",
+        ColorImage::from_rgba_unmultiplied(
+            [img.width() as usize, img.height() as usize],
+            img.as_raw(),
+        ),
+        TextureOptions::LINEAR,
+    )
 }
 pub fn logo(ctx: &Context) -> TextureHandle {
     let tree = resvg::usvg::Tree::from_data(

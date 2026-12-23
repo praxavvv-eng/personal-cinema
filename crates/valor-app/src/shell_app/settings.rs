@@ -275,7 +275,11 @@ impl ValorShellApp {
                 ui.add_space(12.);
             }
             _ => {
-                section(ui, "Lunar");
+                ui.add_space(20.);
+                ui.horizontal(|ui| {
+                    ui.image((self.lunar.id(), vec2(40., 40.)));
+                    ui.label(RichText::new("Lunar").font(bold(23.)));
+                });
                 if let Some(ms) = self.startup.lock().elapsed_ms {
                     small(
                         ui,

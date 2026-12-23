@@ -13,6 +13,8 @@ Var ProgressTitle
 Var FinishTitle
 
 !define MUI_ICON "${ROOT}\assets\cinema.ico"
+!define MUI_UNICON "${ROOT}\assets\cinema.ico"
+!define MUI_WELCOMEFINISHPAGE_BITMAP "${ROOT}\assets\lunar-welcome.bmp"
 !define MUI_WELCOMEPAGE_TITLE "$Action Lunar"
 !define MUI_WELCOMEPAGE_TEXT "$Description"
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW ShowAction
